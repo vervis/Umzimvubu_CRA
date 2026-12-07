@@ -27,6 +27,21 @@ The tool follows the IPCC AR6 risk concept: **risk = hazard × vulnerability × 
 
 The [indicator catalogue](https://vervis.github.io/Umzimvubu_CRA/indicators.html) has one entry per indicator: its definition, risk direction, data source, licence, citation, processing scripts, outputs, coverage and layer statistics, plus a link to the layer on the map. The map's legend links back to the catalogue entry of the layer on screen. The catalogue is generated from `CRA_data_sources_Claude.xlsx` (internal working columns removed), the indicator register and `outputs/tables/indicator_summary.csv` by `export_catalogue()` each time the pipeline runs, so it always matches the published map. The processing settings are in `R/30_indicators/indicator_register.csv`.
 
+### Invasives scenarios and indicator weights
+
+To show where managing invasive alien plants changes risk, the alien-tree indicator (209, MapWAPS) has four scenarios, applied to the 10 m classes before aggregation so that cover stays the alien share of the mapped area:
+
+| Scenario | Change at 10 m |
+|---|---|
+| `base` | MapWAPS as mapped (Sentinel-2, May 2023) |
+| `rip_inv` | every bare, grassland, indigenous bush, burnt or wetland pixel within 100 m of an NFEPA river becomes alien (agriculture, urban and water unchanged) |
+| `rip_clr` | alien pixels within 100 m of a river are cleared, except pine and gum on SANLC 2022 planted forest |
+| `all_clr` | all alien pixels are cleared, except pine and gum on SANLC 2022 planted forest |
+
+Scenario layers are scored with the base normalisation bounds, and risk is computed per scenario (`ALIEN_SCN` in `_targets.R`; files with a `_<scn>` suffix, base keeps the original names). "High risk" is fixed at the 80th percentile of historical median risk in the base scenario. `outputs/tables/scenario_summary.csv` gives mean vulnerability, mean risk and the share of cells and households at high risk per scenario, SSP and period, for the catchment cells with alien-tree data and for the whole study area. The scenarios change only the catchment and only through this vulnerability indicator; there is no hydrological feedback.
+
+On the map, an **Invasives scenario** selector switches the scenario, **Difference from base scenario** shows the change in risk or vulnerability, and the **Weights** panel sets each indicator's weight within its component (0–5; defaults from the register). The composite layers and the location query are recomputed in the browser with the same steps as stages 40–50 (checked against the R output by `R/70_visualisation/702_check_visualisation_map_engine.R`). The URL keeps the layer, scenario and any changed weights, e.g. `index.html#cmp:risk&scn=all_clr&w=aridity_index:0`.
+
 ## Repository structure
 
 ```
@@ -39,7 +54,7 @@ R/
   40_components/            component scores (in development)
   50_risk/                  risk scores (in development)
   60_validation/            validation (in development)
-  70_visualisation/         701: interactive Leaflet map
+  70_visualisation/         701: interactive Leaflet map; 702: map engine check
   80_export/                exports
   functions/                shared functions loaded by tar_source()
 docs/                       GitHub Pages site: map (index.html) and
