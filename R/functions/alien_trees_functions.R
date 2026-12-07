@@ -12,11 +12,10 @@
 # (MAPWAPS_uMzimvubu_19082025.tif, WGS 84 / UTM 35S, 18 classes, 0 =
 # background). Figshare replaced it in Aug 2026 with a 2 GB shapefile of 15
 # class-level multipolygons that GDAL cannot read in practical time, and keeps
-# no older files, so the tif is held locally and not downloaded (archived
-# shapefile release: data/raw/mapwaps/Newer_shp_version). Covers the
-# catchment only, so Alfred Nzo cells outside it are NA. Plantations are
-# included in the main layer: pine and gum use the same water whether planted
-# or invading.
+# no older files, so the tif is held locally and not downloaded. The 2026
+# release is not used. Covers the catchment only, so Alfred Nzo cells outside
+# it are NA. Plantations are included in the main layer: pine and gum use the
+# same water whether planted or invading.
 #
 # Constants
 #   MAPWAPS_DOI        Figshare record
