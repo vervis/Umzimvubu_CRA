@@ -1,6 +1,6 @@
 # Umzimvubu_CRA
 
-Climate Risk Assessment (CRA) for the Umzimvubu River Catchment and Alfred Nzo District, South Africa.
+Climate Risk Assessment (CRA) for the Umzimvubu River Catchment, South Africa. The study area is the catchment, the area mapped by the MapWAPS invasive alien plant map; until December 2026 it also included the rest of Alfred Nzo District.
 
 **Interactive map:** <https://vervis.github.io/Umzimvubu_CRA/>
 
@@ -22,7 +22,7 @@ The tool follows the IPCC AR6 risk concept: **risk = hazard × vulnerability × 
 | Component | Indicators (active) | Main sources |
 |---|---|---|
 | Hazard | Mean annual rainfall; inter-annual rainfall variability; consecutive dry days; aridity index (P/PET, Hargreaves) | NASA NEX-GDDP-CMIP6 v2: median of a 25-model ensemble, 1981–2014 baseline, SSP1-2.6 and SSP2-4.5 for 2021–2040, 2041–2070 and 2071–2100 |
-| Vulnerability | Smallholder presence; reliance on agriculture; grazing capacity; reliance on rainfall-dependent water sources; livestock density; old fields; invasive alien trees; lower-income households | SANLC 2022 (DFFE); Census 2011 and 2022 (Stats SA via DataFirst); DAFF 2016 grazing capacity; FAO GLW4; MapWAPS (Stellenbosch University) |
+| Vulnerability | Smallholder presence; reliance on agriculture; grazing capacity; reliance on rainfall-dependent water sources; livestock density; old fields; invasive alien trees; lower-income households; root-zone plant-available water holding capacity | SANLC 2022 (DFFE); Census 2011 and 2022 (Stats SA via DataFirst); DAFF 2016 grazing capacity; FAO GLW4; MapWAPS (Stellenbosch University); AfSIS-GYGA RZ-PAWHC (ISRIC) |
 | Exposure | Rural settlement households; Strategic Water Source Areas | DWS WSKS settlements; SANBI/CSIR SWSA |
 
 The [indicator catalogue](https://vervis.github.io/Umzimvubu_CRA/indicators.html) has one entry per indicator: its definition, risk direction, data source, licence, citation, processing scripts, outputs, coverage and layer statistics, plus a link to the layer on the map. The map's legend links back to the catalogue entry of the layer on screen. The catalogue is generated from `CRA_data_sources_Claude.xlsx` (internal working columns removed), the indicator register and `outputs/tables/indicator_summary.csv` by `export_catalogue()` each time the pipeline runs, so it always matches the published map. The processing settings are in `R/30_indicators/indicator_register.csv`.
@@ -38,9 +38,11 @@ To show where managing invasive alien plants changes risk, the alien-tree indica
 | `rip_clr` | alien pixels within 100 m of a river are cleared, except pine and gum on SANLC 2022 planted forest |
 | `all_clr` | all alien pixels are cleared, except pine and gum on SANLC 2022 planted forest |
 
-Scenario layers are scored with the base normalisation bounds, and risk is computed per scenario (`ALIEN_SCN` in `_targets.R`; files with a `_<scn>` suffix, base keeps the original names). "High risk" is fixed at the 80th percentile of historical median risk in the base scenario. `outputs/tables/scenario_summary.csv` gives mean vulnerability, mean risk and the share of cells and households at high risk per scenario, SSP and period, for the catchment cells with alien-tree data and for the whole study area. The scenarios change only the catchment and only through this vulnerability indicator; there is no hydrological feedback.
+Scenario layers are scored with the base normalisation bounds, and risk is computed per scenario (`ALIEN_SCN` in `_targets.R`; files with a `_<scn>` suffix, base keeps the original names). "High risk" is fixed at the 80th percentile of historical median risk in the base scenario. `outputs/tables/scenario_summary.csv` gives mean vulnerability, mean risk and the share of cells and households at high risk per scenario, SSP and period, for the catchment cells with alien-tree data and for the whole study area. The scenarios act only through this vulnerability indicator; there is no hydrological feedback.
 
 On the map, an **Invasives scenario** selector switches the scenario, **Difference from base scenario** shows the change in risk or vulnerability, and the **Weights** panel sets each indicator's weight within its component (0–5; defaults from the register). The composite layers and the location query are recomputed in the browser with the same steps as stages 40–50 (checked against the R output by `R/70_visualisation/702_check_visualisation_map_engine.R`). The URL keeps the layer, scenario and any changed weights, e.g. `index.html#cmp:risk&scn=all_clr&w=aridity_index:0`.
+
+Indicators that have alternatives (for example stocking pressure instead of livestock density and grazing capacity, or riparian alien trees instead of all alien trees) show a drop-down in the Weights panel; the composite layers then use the selected indicator. Alternatives are listed in the register column `alt_of` and built in stage 30; the R composites (stages 40–50) use the primary indicators. In the indicator catalogue, risk direction is shown as **+** (higher values mean higher risk) or **−** (higher values mean lower risk).
 
 ## Repository structure
 
@@ -48,8 +50,8 @@ On the map, an **Invasives scenario** selector switches the scenario, **Differen
 _targets.R                  pipeline definition ({targets})
 R/
   00_setup/                 project folders
-  10_download/              raw data downloads (101-112)
-  20_prepare/               source-specific preparation (201-212)
+  10_download/              raw data downloads (101-113)
+  20_prepare/               source-specific preparation (201-213)
   30_indicators/            indicator_register.csv: one row per indicator
   40_components/            component scores (in development)
   50_risk/                  risk scores (in development)
@@ -65,7 +67,7 @@ docs/                       GitHub Pages site: map (index.html) and
 
 - **10 download:** fetches the raw data.
 - **20 prepare:** reads, crops, reprojects and derives one physical variable per source, on the source's own grid.
-- **30 indicators:** a generic function resamples every layer to the 1 km template grid (SA Albers Equal Area), masks it to the catchment ∪ Alfred Nzo, and normalises it to 0–1.
+- **30 indicators:** a generic function resamples every layer to the 1 km template grid (SA Albers Equal Area), masks it to the catchment, and normalises it to 0–1.
 - **70 visualisation:** builds the interactive map.
 - **80 export:** copies the map to `docs/` and builds the indicator catalogue there; commit and push `docs/` to update the website.
 

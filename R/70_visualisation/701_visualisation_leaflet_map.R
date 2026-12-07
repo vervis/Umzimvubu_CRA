@@ -65,7 +65,7 @@ repo_url <- "https://github.com/vervis/Umzimvubu_CRA"
 cat_url  <- "https://vervis.github.io/Umzimvubu_CRA/indicators.html"
 about    <- paste(
   "Indicators and composite risk for SR1 of the Umzimvubu Climate Risk Assessment",
-  "(ALBATROSS, Umzimvubu Hub), at 1 km resolution. Following the IPCC AR6 risk",
+  "(ALBATROSS, Umzimvubu Hub), at 1 km resolution, for the Umzimvubu catchment (the area mapped by MapWAPS). Following the IPCC AR6 risk",
   "concept, risk combines hazard, vulnerability and exposure; scores are scaled",
   "0-1 (1 = higher risk) across all periods, GCMs and scenarios. Climate",
   "hazards come from the NEX-GDDP-CMIP6 ensemble (~25 km): maps show the",
@@ -77,8 +77,8 @@ ssp_lab <- c(ssp126 = "SSP1-2.6", ssp245 = "SSP2-4.5", ssp370 = "SSP3-7.0",
              ssp585 = "SSP5-8.5")
 scn_lab <- c(base = "Base (MapWAPS 2023)", rip_inv = "Riparian invaded",
              rip_clr = "Riparian cleared", all_clr = "All aliens cleared")
-scn_note <- paste("Invasives scenarios change only the catchment (where MapWAPS exists),",
-                  "and only through the alien-tree vulnerability indicator; there is no",
+scn_note <- paste("Invasives scenarios act",
+                  "only through the alien-tree vulnerability indicator; there is no",
                   "hydrological feedback.")
 dir.create(dirname(out_html), recursive = TRUE, showWarnings = FALSE)
 
@@ -91,7 +91,7 @@ bnd <- list(
   list(g = "Umzimvubu catchment", f = CRA_BOUNDARIES[["catchment"]],
        col = "#1f78b4", wt = 3, dash = "", on = TRUE),
   list(g = "Alfred Nzo District Municipality", f = CRA_BOUNDARIES[["district"]],
-       col = "#e66101", wt = 3, dash = "8 6", on = TRUE),
+       col = "#e66101", wt = 3, dash = "8 6", on = FALSE),
   list(g = "Matatiele Local Municipality", f = "data/raw/boundaries/Matatiele.shp",
        col = "#7b3294", wt = 2, dash = "2 5", on = FALSE)
 )
@@ -205,8 +205,9 @@ ind$scn <- vapply(seq_len(nrow(ind)), function(i)
 
 sti <- ind[ind$built & ind$temporal == "static", ]
 t0  <- rast(sti$fv[1])
+tm  <- !is.na(values(rast("data/processed/template/cra_template_1km.tif"), mat = FALSE))
 qd  <- list(x0 = xmin(t0), y1 = ymax(t0), res = res(t0)[1], nc = ncol(t0), nr = nrow(t0),
-            st = list())
+            m = b64(as.integer(tm), 1), st = list())
 for (i in seq_len(nrow(sti))) {
   b  <- bnds[[sti$id[i]]]
   z  <- list(v = f32(values(rast(sti$fv[i])[[1]], mat = FALSE)))
@@ -226,14 +227,24 @@ cmp <- NULL
 cf  <- list.files(cmp_dir, "_components\\.csv$", full.names = TRUE)
 if (length(cf) && !is.null(rs)) {
   ct <- read.csv(cf[1], stringsAsFactors = FALSE)
-  ra <- reg[as.logical(reg$active) & reg$id %in% ind$id[ind$built], ]
+  if (!"alt_of" %in% names(reg)) reg$alt_of <- NA
+  ra <- reg[(as.logical(reg$active) | !is.na(reg$alt_of)) & reg$id %in% ind$id[ind$built], ]
   ra$weight[is.na(ra$weight)] <- 1
+  ra$weight[!as.logical(ra$active)] <- 0
+  # slots: one per active indicator, with the alternatives that can replace
+  # it (alt_of; a second id there is also switched off, e.g. stocking_pressure
+  # replaces livestock_density and grazing_capacity)
+  slots <- function(a) lapply(a$id[as.logical(a$active)], function(id) {
+    al <- a[!is.na(a$alt_of) & sub(";.*", "", a$alt_of) == id, ]
+    list(id = id, alts = I(al$id),
+         rep = setNames(lapply(al$alt_of, function(z) I(strsplit(z, ";")[[1]][-1])), al$id))
+  })
   cmp <- list(
     subrisk = ct$subrisk[1], method = rs$method[1], thr_r = rs$threshold[1],
     q_high = rs$q_high[1], min_w = ct$min_w[1],
     comps = lapply(setNames(nm = c("hazard", "vulnerability", "exposure")), function(cp) {
       a <- ra[ra$component == cp, ]
-      list(ids = I(a$id), w = I(a$weight), dyn = any(a$temporal == "nex"))
+      list(ids = I(a$id), w = I(a$weight), dyn = any(a$temporal == "nex"), slots = slots(a))
     }),
     scn_ids = I(ind$id[ind$scn])
   )
@@ -433,7 +444,8 @@ css <- r"---[
 .cra-wt .m,.cra-sec .m{color:#666;font-size:11px}
 .cra-wc{margin:5px 0 2px;font-weight:600}
 .cra-wr{display:grid;grid-template-columns:1fr 92px 26px 34px;gap:4px;align-items:center;margin:1px 0 1px 8px;font-size:11px}
-.cra-wr span.l{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cra-wr span.l,.cra-wr select{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;max-width:100%}
+.cra-wr select{font-size:11px;padding:0}
 .cra-wr input[type=range]{width:92px;margin:0}
 .cra-wr .wv,.cra-wr .ws{text-align:right;font-variant-numeric:tabular-nums}
 .cra-wr .ws{color:#777}
@@ -526,7 +538,7 @@ function(el, x, cfg) {
       if (typeof d.v[p] === 'string') d.v[p] = f32(d.v[p]);
       return d.v[p];
     };
-    var dec = {};
+    var dec = {}, MK = Q.m ? bytes(Q.m) : null;
     var arr = function(id, scn) {
       var z = Q.st[id], sc = scn && scn !== 'base' && z.sv && z.sv[scn] ? scn : 'base', key = id + '|' + sc;
       if (dec[key]) return dec[key];
@@ -598,7 +610,7 @@ function(el, x, cfg) {
       var lo = b.lo, rg = b.hi - b.lo, tf = b.transform === 'log1p' ? 1 : b.transform === 'sqrt' ? 2 : 0, neg = b.direction == -1;
       var t = tab(), ic = t.ic, nb = t.nb, wt = t.wt;
       for (var j = 0; j < n; j++) {
-        var k = ks ? ks[j] : j, cc = ic[k], b4 = k * 4, o = j * nm;
+        var k = ks ? ks[j] : j, cc = MK && !MK[k] ? -1 : ic[k], b4 = k * 4, o = j * nm;
         for (var m = 0; m < nm; m++) {
           var off = m * ncell, x = NaN;
           if (cc >= 0 && v[off + cc] === v[off + cc]) {
@@ -652,13 +664,13 @@ function(el, x, cfg) {
       var ids = C.comps[cp].ids, w = ws(cp), sc = ids.some(function(id) { return SID[id]; }) ? scn : 'base';
       var key = cp + '|' + sc + '|' + wkey(cp), c = ks ? null : CP.get(key);
       if (c) return c;
-      var n = ks ? ks.length : NC1, a = ids.map(function(id) { return sind(id, sc, ks); }), out = new Float64Array(n);
+      var n = ks ? ks.length : NC1, a = ids.map(function(id, i) { return w[i] > 0 ? sind(id, sc, ks) : null; }), out = new Float64Array(n);
       var tot = 0, ni = w.length;
       for (var i = 0; i < ni; i++) tot += w[i];
       var lim = C.min_w * tot;
       for (var j = 0; j < n; j++) {
         var num = 0, den = 0;
-        for (var i2 = 0; i2 < ni; i2++) { var x = a[i2][j]; if (x === x) { num += w[i2] * x; den += w[i2]; } }
+        for (var i2 = 0; i2 < ni; i2++) { if (!(w[i2] > 0)) continue; var x = a[i2][j]; if (x === x) { num += w[i2] * x; den += w[i2]; } }
         out[j] = den >= lim ? Math.fround(num / den) : NaN;
       }
       return ks ? out : CP.set(key, out);
@@ -823,7 +835,7 @@ function(el, x, cfg) {
     var setW = function(w) { for (var k in w) W[k] = w[k]; };
     var clear = function() { T = null; HI = lru(24); SS = {}; HZ = lru(3); HQ = lru(3); HSo = lru(3); CP = lru(12); RK = lru(4); TH = lru(8); };
     return {AE: AE, nv: nv, arr: arr, score: score, stv: stv, sts: sts, interp: interp, run: run, thr: thr,
-            comp: comp, haz: haz, layer: layer, setW: setW, hstat: hstat, W: W, wall: wall, clear: clear, peek: function() { return TH.get(wall()); }};
+            comp: comp, haz: haz, layer: layer, setW: setW, hstat: hstat, W: W, wall: wall, clear: clear, inside: function(k) { return !MK || !!MK[k]; }, peek: function() { return TH.get(wall()); }};
   };
   var SCN = A(cfg.scns), SID = {}, NEX = {};
   if (C) A(C.scn_ids).forEach(function(id) { SID[id] = true; });
@@ -834,7 +846,7 @@ function(el, x, cfg) {
   var nm = N ? N.models.length : 0, ncell = N ? N.nc * N.nr : 0;
   var cell = function(ll) {
     var xy = AE.fwd(ll.lng, ll.lat), c = Math.floor((xy[0] - Q.x0) / Q.res), r = Math.floor((Q.y1 - xy[1]) / Q.res);
-    if (c < 0 || r < 0 || c >= Q.nc || r >= Q.nr) return null;
+    if (c < 0 || r < 0 || c >= Q.nc || r >= Q.nr || !EN.inside(r * Q.nc + c)) return null;
     var ctr = AE.inv(Q.x0 + (c + 0.5) * Q.res, Q.y1 - (r + 0.5) * Q.res);
     return {k: r * Q.nc + c, lon: ctr[0], lat: ctr[1]};
   };
@@ -890,6 +902,31 @@ function(el, x, cfg) {
     if (z) A(z.ids).forEach(function(id, j) { RW[id] = W[id] = A(z.w)[j]; CIDS.push(id); });
   });
   var custom = function() { return CIDS.some(function(id) { return W[id] !== RW[id]; }); };
+  // slots: primary indicator + alternatives (SL = selected id per slot; an
+  // alternative in REP also switches off other slots, e.g. stocking_pressure)
+  var SLOTS = {}, SL = {}, REP = {}, OFF = {};
+  if (C) ['hazard', 'vulnerability', 'exposure'].forEach(function(cp) {
+    A((C.comps[cp] || {}).slots).forEach(function(s) {
+      SLOTS[s.id] = [s.id].concat(A(s.alts));
+      A(s.alts).forEach(function(a) { REP[a] = A((s.rep || {})[a]); });
+    });
+  });
+  var selsync = function() {
+    OFF = {};
+    Object.keys(SLOTS).forEach(function(s) {
+      var c = SLOTS[s], k = c.filter(function(id) { return W[id] > 0; });
+      SL[s] = k.length ? k[k.length - 1] : s;
+    });
+    Object.keys(SLOTS).forEach(function(s) { REP[SL[s]] && A(REP[SL[s]]).forEach(function(r) { OFF[r] = SL[s]; }); });
+  };
+  var select = function(s, id) {
+    var old = SL[s], w = W[old] > 0 ? W[old] : RW[s] || 1;
+    SLOTS[s].forEach(function(x) { W[x] = 0; });
+    W[id] = w;
+    A(REP[old]).forEach(function(r) { if (OFF[r] === old) { SLOTS[r].forEach(function(x) { W[x] = 0; }); W[r] = RW[r]; } });
+    A(REP[id]).forEach(function(r) { SLOTS[r].forEach(function(x) { W[x] = 0; }); });
+    selsync();
+  };
   // URL hash: #<layer id>[&scn=<scenario>][&w=<id>:<weight>,...] (weights that differ from the register)
   var hparse = function() {
     var a = decodeURIComponent(location.hash.replace(/^#/, '')).split('&'), o = {id: a[0], scn: null, w: null};
@@ -919,6 +956,7 @@ function(el, x, cfg) {
     try { history.replaceState(null, '', s ? '#' + s : location.pathname + location.search); } catch (err) {}
   };
   happly(hparse());
+  selsync();
   A(cfg.tree).forEach(function(sr) { A(sr.comps).forEach(function(c) { A(c.factors).forEach(function(f) {
     A(f.inds).forEach(function(i) { if (i.built) idx[i.id] = i; if (i.built && i.id === hid()) st.id = i.id; });
   }); }); });
@@ -956,16 +994,20 @@ function(el, x, cfg) {
     var CPL = {hazard: 'Hazard (H)', vulnerability: 'Vulnerability (V)', exposure: 'Exposure (E)'};
     h += '<details class="cra-sec cra-wt"><summary class="cra-h" style="display:list-item">Weights</summary>' +
       '<div class="m">Weight of each indicator within its component (0 = off); the share is of the component total. ' +
+      'Where a drop-down is shown, an alternative indicator can replace the primary one. ' +
       'Composite layers and the location query are recomputed in the browser.</div>' +
       '<div class="cra-sr">' + esc(A(cfg.tree).length ? A(cfg.tree)[0].code : C.subrisk) + '</div>';
     ['hazard', 'vulnerability', 'exposure'].forEach(function(cp) {
       var z = C.comps[cp];
       if (!z || !A(z.ids).length) return;
       h += '<div class="cra-wc">' + CPL[cp] + '</div>';
-      A(z.ids).forEach(function(id) {
-        var lab = idx[id] ? idx[id].label : id;
-        h += '<div class="cra-wr" data-id="' + esc(id) + '" data-cp="' + cp + '"><span class="l" title="' + esc(lab) + '">' +
-          esc(lab) + '</span><input type="range" min="0" max="5" step="0.5" value="' + W[id] + '">' +
+      A(z.slots).forEach(function(s) {
+        var lab = function(id) { return idx[id] ? idx[id].label : id; }, al = A(s.alts);
+        var nm0 = al.length ? '<select class="cra-wsel" title="Primary indicator or an alternative; composites use the one selected">' +
+          [s.id].concat(al).map(function(id, j) { return opt(id, lab(id) + (j ? ' (alternative)' : ''), id === SL[s.id]); }).join('') + '</select>' :
+          '<span class="l" title="' + esc(lab(s.id)) + '">' + esc(lab(s.id)) + '</span>';
+        h += '<div class="cra-wr" data-slot="' + esc(s.id) + '" data-cp="' + cp + '">' + nm0 +
+          '<input type="range" min="0" max="5" step="0.5" value="' + W[SL[s.id]] + '">' +
           '<span class="wv"></span><span class="ws"></span></div>';
       });
     });
@@ -1295,7 +1337,7 @@ function(el, x, cfg) {
         '<div class="n">IPCC AR6 method; see About.</div>' + srcLine(i) + catLine(i);
     } else if (stat) {
       var dyn = ps.indexOf('baseline') < 0, sn = i.key === 'risk' || i.key === 'vulnerability', wk = EN.wall();
-      var head = '<div class="t">' + esc(i.label) + (custom() ? '<span class="cra-badge" title="Weights differ from the indicator register">Custom weights</span>' : '') + '</div>';
+      var head = '<div class="t">' + esc(i.label) + (custom() ? '<span class="cra-badge" title="Weights or indicators differ from the indicator register">Custom weights</span>' : '') + '</div>';
       var busy = setTimeout(function() { ld.innerHTML = head + '<div class="n">Computing&hellip;</div>'; }, 150);
       var stat0 = st.stat, scn0 = st.scn, t0 = performance.now();
       st.pend = wlayer({op: 'layer', key: i.key, stat: stat0, p: p, scn: scn0}, function(o) {
@@ -1554,13 +1596,17 @@ function(el, x, cfg) {
     if (scnSel) scnSel.value = st.scn;
     if (!C || !N) return;
     var tot = {};
-    each('.cra-wr', function(e) { tot[e.dataset.cp] = (tot[e.dataset.cp] || 0) + W[e.dataset.id]; });
+    each('.cra-wr', function(e) { tot[e.dataset.cp] = (tot[e.dataset.cp] || 0) + (W[SL[e.dataset.slot]] || 0); });
     each('.cra-wr', function(e) {
-      var id = e.dataset.id, w = W[id], t = tot[e.dataset.cp], r = e.querySelector('input');
+      var s = e.dataset.slot, id = SL[s], w = W[id] || 0, t = tot[e.dataset.cp], r = e.querySelector('input'), sel = e.querySelector('select');
+      var off = OFF[s];
+      if (sel && sel.value !== id) sel.value = id;
+      r.disabled = !!off;
       if (+r.value !== w) r.value = w;
-      e.querySelector('.wv').textContent = w;
-      e.querySelector('.ws').textContent = t > 0 ? Math.round(100 * w / t) + '%' : '-';
-      e.className = 'cra-wr' + (w === 0 ? ' z' : '') + (w !== RW[id] ? ' c' : '');
+      e.querySelector('.wv').textContent = off ? '' : w;
+      e.querySelector('.ws').textContent = off ? 'off' : t > 0 ? Math.round(100 * w / t) + '%' : '-';
+      e.title = off ? 'Replaced by ' + (idx[off] ? idx[off].label : off) : '';
+      e.className = 'cra-wr' + (w === 0 || off ? ' z' : '') + (id !== s || w !== RW[s] ? ' c' : '');
     });
     var th = thrKnown();
     each('.cra-thr', function(e) { e.textContent = th != null ? sfmt(th) : '(computed when a composite layer is shown)'; });
@@ -1572,10 +1618,13 @@ function(el, x, cfg) {
     wtimer = setTimeout(function() { draw(); }, 200);
   };
   each('.cra-wr input', function(e) {
-    e.addEventListener('input', function() { W[this.parentNode.dataset.id] = +this.value; wchange(); });
+    e.addEventListener('input', function() { W[SL[this.parentNode.dataset.slot]] = +this.value; wchange(); });
+  });
+  each('.cra-wr select', function(e) {
+    e.addEventListener('change', function() { select(this.parentNode.dataset.slot, this.value); wsync(); draw(); });
   });
   var wr = pd.querySelector('.cra-wreset');
-  if (wr) wr.addEventListener('click', function() { CIDS.forEach(function(id) { W[id] = RW[id]; }); wsync(); draw(); });
+  if (wr) wr.addEventListener('click', function() { CIDS.forEach(function(id) { W[id] = RW[id]; }); selsync(); wsync(); draw(); });
   var wx = pd.querySelector('.cra-wexp');
   if (wx) wx.addEventListener('click', function() {
     var csv = 'id,weight\n' + CIDS.map(function(id) { return id + ',' + W[id]; }).join('\n') + '\n';
@@ -1608,6 +1657,7 @@ function(el, x, cfg) {
   window.addEventListener('hashchange', function() {
     var o = hparse(), k = o.id;
     happly(o);
+    selsync();
     if (idx[k] || cidx[k]) {
       st.id = k; st.kind = cidx[k] ? 'cmp' : 'ind';
       each('input[name=cra-ind]', function(e) {

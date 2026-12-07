@@ -13,8 +13,8 @@
 # background). Figshare replaced it in Aug 2026 with a 2 GB shapefile of 15
 # class-level multipolygons that GDAL cannot read in practical time, and keeps
 # no older files, so the tif is held locally and not downloaded. The 2026
-# release is not used. Covers the catchment only, so Alfred Nzo cells outside
-# it are NA. Plantations are included in the main layer: pine and gum use the
+# release is not used. Covers the catchment (the study area since 7 Dec 2026; before that, Alfred Nzo cells outside
+# it were NA). Plantations are included in the main layer: pine and gum use the
 # same water whether planted or invading.
 #
 # Constants
@@ -33,7 +33,7 @@
 #   write_mapwaps_lookup(), read_mapwaps_lookup()
 #   prepare_alien_trees() 10 m classes -> 100 m counts -> 1 km shares on the
 #                         template; optional invasive-only and riparian layers
-#                         and invasives scenarios (out_scn), derived from the
+#                         and invasives scenarios (scns), derived from the
 #                         same 100 m counts, so the mapped-area denominator
 #                         and the NA mask equal the base layer:
 #                           rip_inv  riparian convertible pixels become alien
@@ -116,9 +116,11 @@ read_mapwaps_lookup <- function(lookup, r = NULL) {
 #                 riparian_m = 100 allows for the ~1:500 000 line accuracy.
 #   min_cov     : minimum share of a 1 km cell mapped by MapWAPS; below it
 #                 the cell is NA (catchment edge).
-#   out_scn     : optional named files (rip_inv, rip_clr, all_clr); needs
-#                 sanlc_file and rivers. Plantation aliens = pine and gum on
-#                 SANLC planted forest (the alien_invasive_only mask).
+#   scns        : optional invasives scenarios (rip_inv, rip_clr, all_clr);
+#                 needs sanlc_file and rivers. Written next to out_cover,
+#                 out_invasive and out_riparian with a _<scn> suffix.
+#                 Plantation aliens = pine and gum on SANLC planted forest
+#                 (the alien_invasive_only mask) are kept when clearing.
 # Counts are summed to 100 m in UTM (exact), then averaged onto the template,
 # so share = alien pixels / mapped pixels.
 
@@ -126,15 +128,16 @@ prepare_alien_trees <- function(mapwaps_tif, lookup, template,
                                 out_cover, out_taxa, out_coverage,
                                 sanlc_file = NULL, out_invasive = NULL,
                                 rivers = NULL, out_riparian = NULL,
-                                out_scn = NULL,
+                                scns = NULL,
                                 plantation_classes = SANLC_PLANTATION_CLASSES,
                                 convertible = MAPWAPS_CONVERTIBLE,
                                 riparian_m = 100, min_cov = 0.5, fact = 10) {
-  scn <- length(out_scn) > 0
+  scns <- setdiff(scns, "base")
+  scn <- length(scns) > 0
   if (scn && (is.null(sanlc_file) || is.null(rivers)))
     stop("Invasives scenarios need sanlc_file and rivers.")
-  if (scn && !all(names(out_scn) %in% c("rip_inv", "rip_clr", "all_clr")))
-    stop("out_scn names must be rip_inv, rip_clr or all_clr.")
+  if (scn && !all(scns %in% c("rip_inv", "rip_clr", "all_clr")))
+    stop("scns must be rip_inv, rip_clr or all_clr.")
   m    <- terra::rast(mapwaps_tif)[[1]]
   lk   <- read_mapwaps_lookup(lookup, m)
   tmpl <- terra::rast(template)
@@ -176,10 +179,17 @@ prepare_alien_trees <- function(mapwaps_tif, lookup, template,
   }
 
   cnt <- terra::aggregate(terra::rast(lay), fact = fact, fun = "sum", na.rm = TRUE)
+  # scenario counts per layer: cover (all aliens), invasive (plantations
+  # removed), riparian (aliens in the riparian zone)
   if (scn) {
-    sc <- list(rip_inv = cnt[["alien"]] + cnt[["rip_conv"]],
-               rip_clr = cnt[["alien"]] - cnt[["alien_riparian"]] + cnt[["rip_plant"]],
-               all_clr = cnt[["alien_plant"]])[names(out_scn)]
+    a <- cnt[["alien"]]; ai <- cnt[["alien_invasive"]]; ar <- cnt[["alien_riparian"]]
+    cv <- cnt[["rip_conv"]]; rp <- cnt[["rip_plant"]]; ap <- cnt[["alien_plant"]]
+    sc <- list(
+      cover_rip_inv = a + cv, cover_rip_clr = a - ar + rp, cover_all_clr = ap,
+      invasive_rip_inv = ai + cv, invasive_rip_clr = ai - (ar - rp), invasive_all_clr = ai * 0,
+      riparian_rip_inv = ar + cv, riparian_rip_clr = rp, riparian_all_clr = rp
+    )
+    sc <- sc[sub("^[a-z]+_", "", names(sc)) %in% scns]
     names(sc) <- paste0("scn_", names(sc))
     cnt <- c(cnt, terra::rast(sc))
   }
@@ -214,10 +224,12 @@ prepare_alien_trees <- function(mapwaps_tif, lookup, template,
     names(rip) <- "alien_riparian"
     out <- c(out, riparian = wr(rip, out_riparian))
   }
-  for (s in names(out_scn)) {
-    x <- shr(km[[paste0("scn_", s)]])
-    names(x) <- paste0("alien_tree_cover_", s)
-    out <- c(out, stats::setNames(wr(x, out_scn[[s]]), paste0("scn_", s)))
+  sfx_f <- function(f, s) sub("\\.tif$", paste0("_", s, ".tif"), f)
+  lyr <- c(cover = out_cover, invasive = if (scn) out_invasive, riparian = if (scn) out_riparian)
+  for (s in scns) for (l in names(lyr)) {
+    x <- shr(km[[paste0("scn_", l, "_", s)]])
+    names(x) <- paste0(l, "_", s)
+    out <- c(out, stats::setNames(wr(x, sfx_f(lyr[[l]], s)), paste0(l, "_", s)))
   }
   c(out, taxa = wr(taxa, out_taxa), coverage = wr(cov, out_coverage))
 }

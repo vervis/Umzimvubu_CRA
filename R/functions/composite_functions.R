@@ -8,7 +8,9 @@
 # make_components(): component index = weighted mean of indicator scores
 #   (register `weight`, default 1, or the override `w`), ignoring NA
 #   indicators; a cell is NA when the available weight is < min_w of the
-#   component total.
+#   component total. Alternatives (register `alt_of`) have weight 0 unless
+#   `w` gives them one, e.g. w = c(stocking_pressure = 1,
+#   livestock_density = 0, grazing_capacity = 0).
 #   - components with only static indicators: one layer
 #     <out>/<subrisk>_<component>_index.tif; if an indicator has scenario
 #     layers ("{scn}" in src), one file per scenario, _<scn> suffix for
@@ -33,7 +35,8 @@
 #
 # summarise_scenarios(): per scenario x SSP x period, mean vulnerability,
 #   mean median risk, share of cells and households at or above the
-#   threshold, for catchment cells with alien-tree data and the study area.
+#   threshold, for the study area (and for the cells with alien-tree data
+#   when these are fewer, as with the pre-Dec 2026 catchment + district extent).
 # ============================================================================
 
 COMPONENTS <- c("hazard", "vulnerability", "exposure")
@@ -76,7 +79,8 @@ make_components <- function(register, indicator_files, periods, models, scns = "
                             w = NULL, out_dir = "data/processed/components",
                             ind_dir = "data/processed/indicators", min_w = 0.5) {
   force(indicator_files)
-  reg <- read_indicator_register(register, syms = FALSE)
+  reg <- read_indicator_register(register, syms = FALSE, alternatives = TRUE)
+  reg$weight[!reg$active] <- 0
   if (length(w)) {
     bad <- setdiff(names(w), reg$id)
     if (is.null(names(w)) || length(bad)) stop("Unknown ids in w: ", paste(bad, collapse = ", "))
@@ -220,8 +224,10 @@ summarise_scenarios <- function(component_files, risk_files, alien_file, househo
     for (p in unique(sub("_(median|p10|p90|high_share)$", "", names(r)))) {
       rm <- terra::values(r[[paste0(p, "_median")]], mat = FALSE)
       hi <- !is.na(rm) & rm >= thr
-      for (dom in c("catchment_alien", "study_area")) {
-        k <- if (dom == "study_area") rep(TRUE, length(rm)) else catch
+      doms <- list(study_area = rep(TRUE, length(rm)))
+      if (any(!catch & !is.na(v))) doms$catchment_alien <- catch
+      for (dom in names(doms)) {
+        k <- doms[[dom]]
         ok <- k & !is.na(rm)
         rows[[length(rows) + 1]] <- data.frame(
           scenario = sc, ssp = if (grepl("ssp", p)) sub(".*_(ssp\\d+)$", "\\1", p) else "historical",

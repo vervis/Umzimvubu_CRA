@@ -21,6 +21,8 @@
 #     map can link to indicators.html#<id>) grouped Component > Factor, with
 #     every column under its xlsx group heading, layer statistics per period,
 #     a "View on map" link (index.html#<id>) and the Lookups glossary.
+#   - Risk direction is shown as + (higher values = higher risk) or -
+#     (higher values = lower risk), from the register `direction`.
 # ============================================================================
 
 export_pages <- function(html, dest = "docs", page = "index") {
@@ -70,6 +72,16 @@ export_catalogue <- function(xlsx, register, summary, dest = "docs",
   sm  <- sm[grepl("_value\\.tif$", sm$file), ]
   sm$id <- sub("_value\\.tif$", "", sm$file)
 
+  # risk direction as + (higher values = higher risk) or - (higher values =
+  # lower risk), from the register direction, else the workbook text
+  dv <- reg$direction[match(x[["Register ID"]], reg$id)]
+  had <- "Risk direction" %in% names(x)
+  wt <- if (had) x[["Risk direction"]] else rep(NA, nrow(x))
+  x[["Risk direction"]] <- ifelse(!is.na(dv), ifelse(dv == -1, "-", "+"),
+                                  ifelse(grepl("^Lower", wt), "-", ifelse(grepl("^Higher", wt), "+", NA)))
+  if (!had) g <- c(g, "Definition")
+  rdl <- function(s) ifelse(is.na(s), "&ndash;", ifelse(s == "-", "&minus;", "+"))
+
   dir.create(dest, recursive = TRUE, showWarnings = FALSE)
   out_csv  <- file.path(dest, "indicators.csv")
   out_html <- file.path(dest, "indicators.html")
@@ -108,7 +120,10 @@ export_catalogue <- function(xlsx, register, summary, dest = "docs",
                          '<div class="links">%s<a href="#top">Back to overview</a></div>'),
                   e(id), e(r$Component), if (act[i]) "Active" else "Off",
                   e(r$Component), e(r$Factor), e(r$Indicator), e(r[["Question answered"]]),
-                  badge(r$Component, sl(r$Component)),
+                  paste0(badge(r$Component, sl(r$Component)),
+                         sprintf('<span class="b rd" title="Risk direction: %s">Risk %s</span>',
+                                 if (identical(r[["Risk direction"]], "-")) "higher values mean lower risk" else
+                                   "higher values mean higher risk", rdl(r[["Risk direction"]]))),
                   badge(r$Status, if (act[i]) "on" else "off"), badge(r$Role, "role"),
                   if (built[i]) sprintf('<a href="%s#%s">View on map &rarr;</a>', map_page, e(id)) else
                     '<span class="na">Not on the map (layer not built)</span>')
@@ -137,9 +152,10 @@ export_catalogue <- function(xlsx, register, summary, dest = "docs",
   }
 
   ov <- paste0(sprintf(paste0('<tr data-c="%s" data-s="%s"><td>%s</td><td>%s</td>',
-                              '<td><a href="#%s">%s</a></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>'),
+                              '<td><a href="#%s">%s</a></td><td class="rdc">%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>'),
                        e(x$Component), ifelse(act, "Active", "Off"), e(x$Component), e(x$Factor),
-                       e(x[["Register ID"]]), e(x$Indicator), badge(x$Status, ifelse(act, "on", "off")),
+                       e(x[["Register ID"]]), e(x$Indicator), rdl(x[["Risk direction"]]),
+                       badge(x$Status, ifelse(act, "on", "off")),
                        e(x$Role), e(x$Units), ifelse(built, sprintf('<a href="%s#%s">Map</a>', map_page,
                                                                      e(x[["Register ID"]])), "&ndash;")),
                collapse = "")
@@ -203,6 +219,8 @@ h2{margin:28px 0 8px;padding-bottom:4px;border-bottom:2px solid #1f4e79;color:#1
 .b.hazard{background:#fce4d6;border-color:#f0b48e}
 .b.vulnerability{background:#e2efda;border-color:#a9d08e}
 .b.exposure{background:#ddebf7;border-color:#9dc3e6}
+.b.rd{background:#fff;font-weight:700}
+td.rdc{text-align:center;font-weight:700;font-size:15px}
 .links{margin:8px 0 4px;display:flex;gap:16px;font-size:13px;font-weight:600}
 .na{color:#8a939c;font-weight:400}
 h4{margin:12px 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:#66717c}
@@ -250,7 +268,9 @@ footer{color:#66717c;font-size:12px;padding:10px 0 30px}
     '<select id="fc"><option value="">All components</option>', opts, '</select>',
     '<select id="fs"><option value="">All statuses</option><option value="Active">Active</option>',
     '<option value="Off">Off</option></select></div>',
+    '<p class="m">Risk direction: <b>+</b> = higher values mean higher risk; <b>&minus;</b> = higher values mean lower risk.</p>',
     '<div class="tw"><table><thead><tr><th>Component</th><th>Factor</th><th>Indicator</th>',
+    '<th title="+ = higher values mean higher risk; &minus; = higher values mean lower risk">Risk direction</th>',
     '<th>Status</th><th>Role</th><th>Units</th><th>Map</th></tr></thead><tbody>', ov,
     '</tbody></table></div>', body,
     '<h2>Glossary</h2><div class="gl">', gl, '</div>',

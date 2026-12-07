@@ -29,15 +29,19 @@
 # ----------------------------------------------------------------------------
 # make_template_grid(): the common CRA grid
 # ----------------------------------------------------------------------------
-# The CRA rectangle (cra_extent(), pipeline_helpers.R) at `res` m in CRA_CRS,
-# every cell 1. Equal-area cells, so averages of fractions and area totals
+# The CRA rectangle (cra_extent(), pipeline_helpers.R) at `res` m in CRA_CRS:
+# 1 where at least min_frac of the cell lies in the study area polygon(s),
+# NA elsewhere. Equal-area cells, so averages of fractions and area totals
 # need no cell-area weighting.
 
-make_template_grid <- function(catchment_shp, district_shp, out,
+make_template_grid <- function(study_shp, out, min_frac = 0.5,
                                res = CRA_RES, crs = CRA_CRS) {
-  template <- terra::rast(cra_extent(catchment_shp, district_shp, crs, res),
-                          resolution = res, crs = crs, vals = 1L)
-  names(template) <- "cra_extent"
+  template <- terra::rast(cra_extent(study_shp, crs = crs, res = res),
+                          resolution = res, crs = crs)
+  v <- terra::project(terra::vect(study_shp), crs)
+  fr <- terra::rasterize(v, template, cover = TRUE, background = 0)
+  template <- terra::ifel(fr >= min_frac, 1L, NA)
+  names(template) <- "cra_study_area"
   dir.create(dirname(out), recursive = TRUE, showWarnings = FALSE)
   terra::writeRaster(template, out, overwrite = TRUE, datatype = "INT1U",
                      gdal = c("COMPRESS=DEFLATE"))
@@ -59,12 +63,17 @@ GCM_SCALE <- 10000
 # ----------------------------------------------------------------------------
 # read_indicator_register(): load and check the register
 # ----------------------------------------------------------------------------
-# Returns only the active rows. `upstream` is converted to symbols so that
+# Returns the active rows, plus with alternatives = TRUE the inactive rows
+# whose `alt_of` names the active indicator(s) they can replace (";"
+# separated, e.g. stocking_pressure replaces livestock_density and
+# grazing_capacity). Alternatives are built in stage 30 and selectable on the
+# map; stages 40-50 use the active rows unless make_components() gets
+# weights for alternatives. `upstream` is converted to symbols so that
 # tarchetypes::tar_map() makes each indicator depend on the stage-20 target
 # that writes its source file. Optional `weight` (default 1) is the weight
 # of the indicator within its component in stage 40.
 
-read_indicator_register <- function(path, active_only = TRUE, syms = TRUE) {
+read_indicator_register <- function(path, active_only = TRUE, syms = TRUE, alternatives = FALSE) {
   reg <- utils::read.csv(path, stringsAsFactors = FALSE, na.strings = c("", "NA"))
 
   required <- c("id", "active", "component", "subrisk", "src", "temporal",
@@ -79,8 +88,14 @@ read_indicator_register <- function(path, active_only = TRUE, syms = TRUE) {
   if (!"weight" %in% names(reg)) reg$weight <- NA_real_
   reg$weight <- as.numeric(reg$weight)
   reg$weight[is.na(reg$weight)] <- 1
+  if (!"alt_of" %in% names(reg)) reg$alt_of <- NA_character_
+  reg$alt_of <- as.character(reg$alt_of)
+  reg$active <- as.logical(reg$active)
+  slots <- strsplit(reg$alt_of[!is.na(reg$alt_of)], ";", fixed = TRUE)
+  bad <- setdiff(unlist(slots), reg$id[reg$active])
+  if (length(bad)) stop("alt_of must name active indicators: ", paste(bad, collapse = ", "))
 
-  if (active_only) reg <- reg[as.logical(reg$active), , drop = FALSE]
+  if (active_only) reg <- reg[reg$active | (alternatives & !is.na(reg$alt_of)), , drop = FALSE]
 
   if (anyDuplicated(reg$id)) stop("Duplicate indicator ids in register.")
   bad <- !is.na(reg$transform) & !reg$transform %in% INDICATOR_TRANSFORMS

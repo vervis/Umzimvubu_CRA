@@ -7,7 +7,9 @@
 # share) for a period, invasives scenario and weights.
 #   1. Register weights, every scenario x period: JS vs the stage 40-50
 #      rasters (max abs diff, NA pattern, high share mismatches).
-#   2. Two random weight sets: R rebuilt with make_components(w = ...) and
+#   2. One random weight set and two sets of alternative indicators
+#      (register alt_of, e.g. stocking_pressure for livestock_density and
+#      grazing_capacity): R rebuilt with make_components(w = ...) and
 #      make_risk() in a temporary folder, compared with JS for every
 #      scenario x period.
 #   3. Scenario sanity on the R rasters: all_clr V <= base V <= rip_inv V,
@@ -92,19 +94,30 @@ compare <- function(rdir, cdir2, w = NULL, label) {
 # 1. Register weights --------------------------------------------------------
 res <- list(compare("data/processed/risk", cdir, NULL, "register"))
 
-# 2. Random weights (R rebuilt with the override) ----------------------------
-rg <- read_indicator_register(reg, syms = FALSE)
+# 2. Random weights and alternative indicators (R rebuilt with the override) --
+rg <- read_indicator_register(reg, syms = FALSE, alternatives = TRUE)
 rg <- rg[rg$component %in% COMPONENTS, ]
+w0 <- setNames(ifelse(rg$active, rg$weight, 0), rg$id)
 set.seed(702)
-for (k in 1:2) {
-  w <- setNames(sample(seq(0, 5, 0.5), nrow(rg), replace = TRUE), rg$id)
-  for (cp in COMPONENTS) if (all(w[rg$component == cp] == 0)) w[rg$id[rg$component == cp][1]] <- 1
-  tmp <- file.path(tempdir(), paste0("w", k))
+wr <- w0
+wr[rg$active] <- sample(seq(0, 5, 0.5), sum(rg$active), replace = TRUE)
+for (cp in COMPONENTS) if (all(wr[rg$component == cp] == 0)) wr[rg$id[rg$component == cp & rg$active][1]] <- 1
+alt <- function(sw) { w <- w0; for (a in names(sw)) { w[strsplit(sw[[a]], ";")[[1]]] <- 0; w[a] <- 1 }; w }
+alt_of <- setNames(rg$alt_of, rg$id)
+sets <- list(
+  random_1 = wr,
+  alternatives_1 = alt(alt_of[c("rainfed_crop_reliance", "stocking_pressure", "alien_riparian",
+                                "unimproved_water_2022", "swsa_surface")]),
+  alternatives_2 = alt(alt_of[c("biomass_gpp", "alien_invasive_only", "unimproved_water_2011", "swsa_ground")])
+)
+for (k in names(sets)) {
+  w   <- sets[[k]]
+  tmp <- file.path(tempdir(), k)
   cf  <- make_components(reg, character(), pers, model, scns = scns, w = w,
                          out_dir = file.path(tmp, "components"))
   make_risk(cf, pers, model, method = set$method[1], q_high = set$q_high[1],
             out_dir = file.path(tmp, "risk"))
-  r <- compare(file.path(tmp, "risk"), file.path(tmp, "components"), w, paste0("random_", k))
+  r <- compare(file.path(tmp, "risk"), file.path(tmp, "components"), w, k)
   r$weights <- paste(names(w), w, sep = ":", collapse = ",")
   res[[length(res) + 1]] <- r
 }

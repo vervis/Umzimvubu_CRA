@@ -1,6 +1,6 @@
 # Umzimvubu_CRA: repo guide for Claude Code
 
-Climate Risk Assessment pipeline for the Umzimvubu River Catchment and Alfred Nzo District (South Africa), built with {targets}. It produces 1 km indicator layers, hazard / vulnerability / exposure component indices, a risk index with GCM uncertainty, an interactive Leaflet map and an indicator catalogue. Published at https://vervis.github.io/Umzimvubu_CRA/ (GitHub Pages from `docs/`). This repo is **public**: keep internal notes, credentials, data and anything not cleared for release out of it.
+Climate Risk Assessment pipeline for the Umzimvubu River Catchment (South Africa; until 7 Dec 2026 the extent also covered Alfred Nzo District), built with {targets}. It produces 1 km indicator layers, hazard / vulnerability / exposure component indices, a risk index with GCM uncertainty, an interactive Leaflet map and an indicator catalogue. Published at https://vervis.github.io/Umzimvubu_CRA/ (GitHub Pages from `docs/`). This repo is **public**: keep internal notes, credentials, data and anything not cleared for release out of it.
 
 Workspace-level guidance (user preferences, workbook workflow, notes) is in `../CLAUDE.md`; status and decision log are in `../notes/`.
 
@@ -20,19 +20,19 @@ Rscript -e "targets::tar_visnetwork()"          # interactive; ask the user to r
 | Stage | Folder | What it does |
 |---|---|---|
 | 00 | `00_setup/` | `000_create_directories.R` creates the folder tree |
-| 10 | `10_download/` | 101–112 raw data downloads, run by hand (101b–d check/repair NEX downloads) |
-| 20 | `20_prepare/` | 201–212, **source-specific**: read, crop, reproject, derive one physical variable in real units on the source's own grid |
+| 10 | `10_download/` | 101–113 raw data downloads, run by hand (101b–d check/repair NEX downloads) |
+| 20 | `20_prepare/` | 201–213, **source-specific**: read, crop, reproject, derive one physical variable in real units on the source's own grid |
 | 30 | `30_indicators/` + `functions/indicator_functions.R` | **generic**: resample to the template grid, normalise to 0–1 (1 = worse), per-GCM scores for NEX indicators |
 | 40 | `functions/composite_functions.R` `make_components()` | component index = weighted mean of indicator scores |
 | 50 | same file, `make_risk()` | risk per GCM, then ensemble median / P10 / P90 / share of GCMs "high" |
 | 60 | `60_validation/` | empty: no validation yet |
-| 70 | `70_visualisation/701_visualisation_leaflet_map.R` | single-file Leaflet map (about 15 MB, data embedded as JSON/base64) |
+| 70 | `70_visualisation/701_visualisation_leaflet_map.R` | single-file Leaflet map (data embedded as JSON/base64); composite indices are computed in the browser (Web Worker engine reproducing stages 40–50, with weights, alternatives and invasives scenarios); `702_check_visualisation_map_engine.R` checks the engine against R in headless Chrome (chromote) |
 | 80 | `functions/export_functions.R` | `export_pages()` and `export_catalogue()` write `docs/` |
 
 Shared code is in `R/functions/*_functions.R` (loaded by `tar_source("R/functions")`). Stage scripts are thin and call those functions; newer indicators are function targets in `_targets.R`, older ones are scripts run through `run_script(script, outputs, ...)`, which sources the script in a fresh environment and checks the declared outputs exist (extra `...` arguments exist only to track dependencies).
 
 ## Core design
-- **One extent**: `cra_extent()` is the bounding box of catchment ∪ Alfred Nzo in SA Albers (`CRA_CRS`), snapped out to 1 km: 278000–495000 E, −3412000 to −3218000 N, 217 × 194 cells. `cra_roi()` gives the enclosing WGS84 bbox for downloads and crops. Both are in `R/functions/pipeline_helpers.R`. The template (`data/processed/template/cra_template_1km.tif`) is the full rectangle, all cells 1; nothing is masked to the polygons.
+- **One extent, catchment only** (since 7 Dec 2026, branch `scenarios-weights`): the study area is the Umzimvubu catchment, where MapWAPS exists (`CRA_STUDY_AREA`). `cra_extent()` is its bounding box in SA Albers (`CRA_CRS`), snapped out to 1 km; `cra_roi()` gives the enclosing WGS84 bbox for downloads and crops. Both accept other boundary files (old download scripts pass catchment + Alfred Nzo, which only widens their crop). The template (`data/processed/template/cra_template_1km.tif`) is 1 where at least half of the cell is in the catchment and NA elsewhere, so stage 30 masks every indicator to the catchment. Before 7 Dec the extent was catchment ∪ Alfred Nzo (217 × 194 cells, all 1). The NEX native files still cover the old rectangle; 201 does not depend on the template.
 - **The register is the single source of truth** for indicator processing: `R/30_indicators/indicator_register.csv`, one row per indicator. Columns: `id, active, component, subrisk, label, units, src` (`{period}` placeholder for NEX rows), `temporal` (static | nex), `resample, direction` (1 = higher is worse, −1 = higher is better), `normalise, transform` (log1p | sqrt), `trim` (quantile trim), `lower, upper` (fixed bounds), `na_fill, upstream` (the stage-20 target), `source, notes`, and an optional `weight` (default 1). `read_indicator_register()` keeps active rows only; `tar_map()` makes one target `indicator_<id>` per row. Adding or changing an indicator is mostly a register edit.
 - **Normalisation is pooled across periods** (and across GCMs and SSPs for NEX rows) so change over time stays visible. The same bounds are applied to the ensemble median and to every GCM. Bounds are written to `<id>_bounds.csv`. Adding SSPs or periods shifts all scores.
 - **Stage-30 outputs**: `data/processed/indicators/<component>/<id>_value.tif` and `<id>_score.tif` (one layer per period), `<id>_bounds.csv`, and `<component>/gcm/<id>_score_<period>.tif` (INT2U, score × 10000 = `GCM_SCALE`; read with `read_gcm_scores()`). `outputs/tables/indicator_summary.csv` summarises every layer.
@@ -53,11 +53,12 @@ Shared code is in `R/functions/*_functions.R` (loaded by `tar_source("R/function
 | 207 | vulnerability | old_fields | |
 | 208 | vulnerability | (none active) | biomass_gpp |
 | 209 | vulnerability | alien_tree_cover | alien_invasive_only, alien_riparian |
-| 210 | vulnerability | low_income_share_2011 | financial_capacity (Meta RWI) |
+| 210 | vulnerability | low_income_share_2011 | (financial_capacity, Meta RWI: not selectable, CC BY-NC and ~50% coverage) |
 | 211 | exposure | settlement_households | |
 | 212 | exposure | swsa | swsa_surface, swsa_ground |
+| 213 | vulnerability | rz_pawhc (AfSIS-GYGA root-zone PAWHC, 113 download) | |
 
-Do not combine two layers of the same concept (the register notes mark these "do not use both").
+Do not combine two layers of the same concept (the register notes mark these "do not use both"). Register column `alt_of` names the active indicator an alternative replaces (stocking_pressure: `livestock_density;grazing_capacity`). Alternatives are built in stage 30 and selectable in the map's Weights panel; stages 40–50 use the active rows unless `make_components(w = ...)` switches alternatives on. Invasives scenarios (`ALIEN_SCN`, `{scn}` in `src`) apply to alien_tree_cover, alien_invasive_only and alien_riparian.
 
 ## Adding or changing an indicator
 1. Download script in `10_download/` if needed (small provenance files go in `manifests/`, `*_manifest.csv`, `*_lookup.csv`, `*.url`).

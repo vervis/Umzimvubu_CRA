@@ -10,8 +10,9 @@
 # summarise across GCMs (median, P10, P90, share of GCMs with high risk).
 #
 # Every layer uses one extent: the CRA rectangle (cra_extent() / cra_roi() in
-# R/functions/pipeline_helpers.R), the bounding box of the Umzimvubu
-# catchment + Alfred Nzo district snapped to the 1 km template.
+# R/functions/pipeline_helpers.R), the bounding box of the study area (the
+# Umzimvubu catchment, where MapWAPS exists) snapped to the 1 km template;
+# template cells less than half inside the catchment are NA.
 #
 # Everyday use (from the project root):
 #   targets::tar_visnetwork()   # see the pipeline and what is out of date
@@ -71,7 +72,7 @@ COMP_MIN_W  <- 0.5
 ALIEN_SCN <- c("base", "rip_inv", "rip_clr", "all_clr")
 
 INDICATOR_REGISTER <- "R/30_indicators/indicator_register.csv"
-indicator_register <- read_indicator_register(INDICATOR_REGISTER)
+indicator_register <- read_indicator_register(INDICATOR_REGISTER, alternatives = TRUE)
 
 indicator_targets <- tar_map(
   values = indicator_register,
@@ -103,10 +104,10 @@ list(
   # ==========================================================================
   tar_target(catchment_shp, CRA_BOUNDARIES[["catchment"]], format = "file"),
   tar_target(district_shp, CRA_BOUNDARIES[["district"]], format = "file"),
-  tar_target(roi, cra_roi(catchment_shp, district_shp)),
+  tar_target(roi, cra_roi(catchment_shp)),
   tar_target(
     template_grid,
-    make_template_grid(catchment_shp, district_shp,
+    make_template_grid(catchment_shp,
                        out = "data/processed/template/cra_template_1km.tif"),
     format = "file"
   ),
@@ -140,6 +141,10 @@ list(
   download_target("raw_rivers",
                   "R/10_download/111_download_vulnerability_rivers.R",
                   "data/raw/rivers/nfepa_rivers_cra.gpkg"),
+  download_target("raw_gyga",
+                  "R/10_download/113_download_vulnerability_soil_pawhc.R",
+                  c("data/raw/gyga/gyga_af_agg_erzd_tawcpf23mm__m_1km.tif",
+                    "data/raw/gyga/gyga_af_erzd__m_1km.tif")),
   download_target("raw_gpp",
                   "R/10_download/112_download_vulnerability_gpp.R",
                   sprintf("data/raw/gpp/gpw_grassland_gpp_%d_cra.tif", 2022:2024)),
@@ -322,9 +327,7 @@ list(
       out_riparian = file.path(VUL, "alien_trees/alien_riparian_MapWAPS2023_1km.tif"),
       out_taxa     = file.path(VUL, "alien_trees/alien_taxa_share_MapWAPS2023_1km.tif"),
       out_coverage = file.path(VUL, "alien_trees/mapwaps_coverage_1km.tif"),
-      out_scn      = stats::setNames(
-        scn_src(file.path(VUL, "alien_trees/alien_tree_cover_MapWAPS2023_1km{scn}.tif"),
-                ALIEN_SCN[-1]), ALIEN_SCN[-1])
+      scns         = ALIEN_SCN
     ),
     format = "file"
   ),
@@ -339,6 +342,19 @@ list(
       template    = template_grid,
       out_share   = file.path(VUL, "lower_income/low_income_share_census2011_1km.tif"),
       out_gpkg    = file.path(VUL, "lower_income/low_income_sal2011.gpkg")
+    ),
+    format = "file"
+  ),
+
+  # 213 Root-zone plant-available water holding capacity (AfSIS-GYGA, 1 km)
+  tar_target(
+    rz_pawhc,
+    prepare_rz_pawhc(
+      pawhc_tif = raw_gyga[grepl("tawcpf23mm", raw_gyga)],
+      depth_tif = raw_gyga[grepl("_erzd__m", raw_gyga)],
+      study_shp = catchment_shp,
+      out       = file.path(VUL, "soil/rz_pawhc_gyga_cra.tif"),
+      out_depth = file.path(VUL, "soil/rz_depth_gyga_cra.tif")
     ),
     format = "file"
   ),
