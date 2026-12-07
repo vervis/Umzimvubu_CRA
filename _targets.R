@@ -63,6 +63,13 @@ RISK_METHOD <- "geomean"
 RISK_Q_HIGH <- 0.8
 COMP_MIN_W  <- 0.5
 
+# Invasives scenarios (209): base = MapWAPS as mapped; rip_inv = riparian
+# zone invaded; rip_clr = riparian aliens cleared; all_clr = all aliens
+# cleared (plantations kept). Register rows with "{scn}" in src vary by
+# scenario and are scored with the base bounds; base keeps the unsuffixed
+# file names.
+ALIEN_SCN <- c("base", "rip_inv", "rip_clr", "all_clr")
+
 INDICATOR_REGISTER <- "R/30_indicators/indicator_register.csv"
 indicator_register <- read_indicator_register(INDICATOR_REGISTER)
 
@@ -77,7 +84,7 @@ indicator_targets <- tar_map(
       template = template_grid, resample = resample,
       direction = direction, normalise = normalise, trim = trim,
       lower = lower, upper = upper, na_fill = na_fill,
-      transform = transform, models = nex_models,
+      transform = transform, models = nex_models, scns = ALIEN_SCN,
       upstream = upstream
     ),
     format = "file"
@@ -300,7 +307,8 @@ list(
     format = "file"
   ),
 
-  # 209 Alien tree cover (MapWAPS 2025 10 m raster -> 1 km shares)
+  # 209 Alien tree cover (MapWAPS 2025 10 m raster -> 1 km shares) and the
+  # invasives scenarios (alien_tree_cover_MapWAPS2023_1km_<scn>.tif)
   tar_target(
     alien_trees,
     prepare_alien_trees(
@@ -313,7 +321,10 @@ list(
       out_invasive = file.path(VUL, "alien_trees/alien_invasive_only_MapWAPS2023_1km.tif"),
       out_riparian = file.path(VUL, "alien_trees/alien_riparian_MapWAPS2023_1km.tif"),
       out_taxa     = file.path(VUL, "alien_trees/alien_taxa_share_MapWAPS2023_1km.tif"),
-      out_coverage = file.path(VUL, "alien_trees/mapwaps_coverage_1km.tif")
+      out_coverage = file.path(VUL, "alien_trees/mapwaps_coverage_1km.tif"),
+      out_scn      = stats::setNames(
+        scn_src(file.path(VUL, "alien_trees/alien_tree_cover_MapWAPS2023_1km{scn}.tif"),
+                ALIEN_SCN[-1]), ALIEN_SCN[-1])
     ),
     format = "file"
   ),
@@ -365,7 +376,7 @@ list(
     prepare_swsa_degradation(
       surface     = swsa[grepl("swsa_surface", swsa)],
       ground      = swsa[grepl("swsa_ground", swsa)],
-      alien       = alien_trees[grepl("alien_tree_cover", alien_trees)],
+      alien       = alien_trees[grepl("alien_tree_cover_MapWAPS2023_1km\\.tif$", alien_trees)],
       gw_pressure = old_fields[grepl("old_fields_share", old_fields)],
       template    = template_grid,
       out_surface = "data/processed/nbs/swsa_degradation/swsa_surface_alien_pressure_1km.tif",
@@ -388,19 +399,30 @@ list(
   ),
 
   # ==========================================================================
-  # 40 Components and 50 Risk: per GCM, then ensemble statistics
+  # 40 Components and 50 Risk: per GCM and invasives scenario, then ensemble
+  # statistics and the scenario summary table
   # ==========================================================================
   tar_target(indicator_register_csv, INDICATOR_REGISTER, format = "file"),
   tar_target(
     components,
     make_components(indicator_register_csv, indicator_files, NEX_PERIODS, nex_models,
-                    min_w = COMP_MIN_W),
+                    scns = ALIEN_SCN, min_w = COMP_MIN_W),
     format = "file"
   ),
   tar_target(
     risk,
     make_risk(components, NEX_PERIODS, nex_models, method = RISK_METHOD,
               q_high = RISK_Q_HIGH),
+    format = "file"
+  ),
+  tar_target(
+    scenario_summary,
+    summarise_scenarios(
+      components, risk,
+      alien_file = alien_trees[grepl("alien_tree_cover_MapWAPS2023_1km\\.tif$", alien_trees)],
+      households = settlement_households[1],
+      out = "outputs/tables/scenario_summary.csv"
+    ),
     format = "file"
   ),
 

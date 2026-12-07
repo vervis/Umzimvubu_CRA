@@ -14,6 +14,12 @@
 # applied to the ensemble median and to every GCM, so the scores are on one
 # scale and individual models are not clipped by median-based bounds.
 #
+# Invasives scenarios: a register `src` with "{scn}" has one file per
+# scenario (scn_src(): "" for base, "_<scn>" otherwise). The base file sets
+# the bounds; scenario layers are scored with those bounds and written as
+# <id>_value_<scn>.tif / <id>_score_<scn>.tif, with the share of clamped
+# cells in <id>_scenarios.csv.
+#
 # Everything about an individual indicator (its file, resampling method,
 # direction, bounds, weight) lives in R/30_indicators/indicator_register.csv,
 # not in code. _targets.R runs make_indicator() once per active row.
@@ -105,7 +111,13 @@ read_indicator_register <- function(path, active_only = TRUE, syms = TRUE) {
 # `src`, which is replaced by each entry of `periods`. Missing files stop the
 # pipeline rather than quietly dropping a scenario.
 
+scn_src <- function(src, scn = "base") {
+  vapply(scn, function(s) gsub("{scn}", if (s == "base") "" else paste0("_", s), src, fixed = TRUE), "")
+}
+has_scn <- function(src) grepl("{scn}", src, fixed = TRUE)
+
 indicator_sources <- function(src, temporal, periods) {
+  src <- scn_src(src)
   if (temporal == "static") {
     files <- stats::setNames(src, "baseline")
   } else {
@@ -179,6 +191,8 @@ read_gcm_scores <- function(f) terra::rast(f) / GCM_SCALE
 #               then refer to the transformed values. The _value.tif is
 #               written untransformed.
 #   models    : GCM names (201 ensemble); NULL = no per-GCM scoring.
+#   scns      : invasives scenarios; used only when `src` has "{scn}"
+#               (static rows only). The first must be "base".
 #   upstream  : the stage-20 target that writes `src`. Not used, only there
 #               so targets builds things in the right order.
 
@@ -186,10 +200,12 @@ make_indicator <- function(id, component, src, temporal, periods,
                            template, resample, direction,
                            normalise = "minmax", trim = NA,
                            lower = NA, upper = NA, na_fill = NA,
-                           transform = NA, models = NULL,
+                           transform = NA, models = NULL, scns = "base",
                            out_dir = "data/processed/indicators",
                            upstream = NULL) {
   force(upstream)
+  scns <- if (has_scn(src)) setdiff(scns, "base") else character()
+  if (length(scns) && temporal != "static") stop(id, ": {scn} is only allowed for static rows.")
   files <- indicator_sources(src, temporal, periods)
   tmpl  <- terra::rast(template)
   use_gcm <- temporal == "nex" && length(models) > 0
@@ -281,6 +297,37 @@ make_indicator <- function(id, component, src, temporal, periods,
     n_values = length(pool)
   ), out[["bounds"]], row.names = FALSE)
 
+  # 5. Invasives scenarios: base bounds, clamped share logged ---------------
+  sf <- character()
+  if (length(scns)) {
+    log <- lapply(scns, function(s) {
+      v <- prep(scn_src(src, s))
+      names(v) <- s
+      raw <- if (normalise == "minmax") terra::values((tf(v) - lo) / (hi - lo), mat = FALSE)
+      sc_s <- sc(v)
+      names(sc_s) <- s
+      fv <- file.path(dir, paste0(id, "_value_", s, ".tif"))
+      fs <- file.path(dir, paste0(id, "_score_", s, ".tif"))
+      terra::writeRaster(v, fv, overwrite = TRUE, datatype = "FLT4S", gdal = gdal)
+      terra::writeRaster(sc_s, fs, overwrite = TRUE, datatype = "FLT4S", gdal = gdal)
+      sf <<- c(sf, fv, fs)
+      raw <- raw[is.finite(raw)]
+      data.frame(id = id, scenario = s, n = length(raw),
+                 clamped_lo = if (length(raw)) mean(raw < 0) else NA,
+                 clamped_hi = if (length(raw)) mean(raw > 1) else NA)
+    })
+    b <- terra::values((tf(value) - lo) / (hi - lo), mat = FALSE)
+    b <- b[is.finite(b)]
+    log <- rbind(data.frame(id = id, scenario = "base", n = length(b),
+                            clamped_lo = mean(b < 0), clamped_hi = mean(b > 1)),
+                 do.call(rbind, log))
+    fl <- file.path(dir, paste0(id, "_scenarios.csv"))
+    utils::write.csv(log, fl, row.names = FALSE)
+    message(id, " clamped share by scenario:\n",
+            paste(utils::capture.output(print(log[, -1], row.names = FALSE)), collapse = "\n"))
+    sf <- c(sf, fl)
+  }
+
   gf <- character()
   if (use_gcm) {
     gdir <- file.path(dir, "gcm")
@@ -294,7 +341,7 @@ make_indicator <- function(id, component, src, temporal, periods,
       f
     }, "")
   }
-  unname(c(out, gf))
+  unname(c(out, sf, gf))
 }
 
 
