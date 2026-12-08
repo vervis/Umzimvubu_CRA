@@ -17,13 +17,17 @@ The tool builds on the climate risk assessment of the GCF-funded project [*Natur
 
 ## Approach
 
-The tool follows the IPCC AR6 risk concept: **risk = hazard × vulnerability × exposure**. Each component is built from spatial indicators. Each indicator is scaled from 0 to 1, where 1 means higher risk. Scaling spans all time periods, so projected change stays visible. The scores will be combined into component scores and an overall risk score; this is stages 40–50 of the pipeline, which are in development.
+The tool follows the IPCC AR6 risk concept: **risk = hazard × vulnerability × exposure**. Each component is built from spatial indicators. Each indicator is scaled from 0 to 1, where 1 means higher risk. Scaling spans all time periods, so projected change stays visible. Indicators are grouped into blocks: a block is the weighted mean of its indicators, a component the weighted mean of its blocks (equal weights by default, `R/30_indicators/block_weights.csv`), and risk per climate model is the geometric mean of the three components. `outputs/tables/indicator_influence.csv` reports how much each indicator actually drives its component.
 
-| Component | Indicators (active) | Main sources |
-|---|---|---|
-| Hazard | Mean annual rainfall; inter-annual rainfall variability; consecutive dry days; aridity index (P/PET, Hargreaves) | NASA NEX-GDDP-CMIP6 v2: median of a 25-model ensemble, 1981–2014 baseline, SSP1-2.6 and SSP2-4.5 for 2021–2040, 2041–2070 and 2071–2100 |
-| Vulnerability | Smallholder presence; reliance on agriculture; grazing capacity; reliance on rainfall-dependent water sources; livestock density; old fields; invasive alien trees; lower-income households; root-zone plant-available water holding capacity | SANLC 2022 (DFFE); Census 2011 and 2022 (Stats SA via DataFirst); DAFF 2016 grazing capacity; FAO GLW4; MapWAPS (Stellenbosch University); AfSIS-GYGA RZ-PAWHC (ISRIC) |
-| Exposure | Rural settlement households; Strategic Water Source Areas | DWS WSKS settlements; SANBI/CSIR SWSA |
+| Component | Block | Indicators (active) | Main sources |
+|---|---|---|---|
+| Hazard | Drought hazard | Inter-annual rainfall variability; consecutive dry days; aridity index (P/PET, Hargreaves); mean annual rainfall is an alternative to the aridity index | NASA NEX-GDDP-CMIP6 v2: median of a 25-model ensemble, 1981–2014 baseline, SSP1-2.6, SSP2-4.5, SSP3-7.0 and SSP5-8.5 for 2021–2040, 2041–2070 and 2071–2100 |
+| Vulnerability | Land and water sensitivity | Stocking pressure (livestock relative to grazing capacity); old fields; invasive alien trees; root-zone plant-available water holding capacity | SANLC 2022 (DFFE); DAFF 2016 grazing capacity; FAO GLW4; MapWAPS (Stellenbosch University); AfSIS-GYGA RZ-PAWHC (ISRIC) |
+| Vulnerability | Household sensitivity and adaptive capacity | Reliance on rainfall-dependent water sources; lower-income households (both only where people live) | Census 2011 and 2022 (Stats SA via DataFirst) |
+| Exposure | People | Agricultural households (DWS rural households × Census 2011 share of households that farm) | DWS WSKS settlements; Census 2011 |
+| Exposure | Agricultural assets | Smallholder cropland; livestock density | SANLC 2022; FAO GLW4 |
+
+Strategic Water Source Areas (SWSA) and SWSA × alien-tree or old-field pressure are shown as **NbS targeting** layers next to the risk map; they are not part of the composite.
 
 The [indicator catalogue](https://vervis.github.io/Umzimvubu_CRA/indicators.html) has one entry per indicator: its definition, risk direction, data source, licence, citation, processing scripts, outputs, coverage and layer statistics, plus a link to the layer on the map. The map's legend links back to the catalogue entry of the layer on screen. The catalogue is generated from `CRA_data_sources_Claude.xlsx` (internal working columns removed), the indicator register and `outputs/tables/indicator_summary.csv` by `export_catalogue()` each time the pipeline runs, so it always matches the published map. The processing settings are in `R/30_indicators/indicator_register.csv`.
 
@@ -38,11 +42,11 @@ To show where managing invasive alien plants changes risk, the alien-tree indica
 | `rip_clr` | alien pixels within 100 m of a river are cleared, except pine and gum on SANLC 2022 planted forest |
 | `all_clr` | all alien pixels are cleared, except pine and gum on SANLC 2022 planted forest |
 
-Scenario layers are scored with the base normalisation bounds, and risk is computed per scenario (`ALIEN_SCN` in `_targets.R`; files with a `_<scn>` suffix, base keeps the original names). "High risk" is fixed at the 80th percentile of historical median risk in the base scenario. `outputs/tables/scenario_summary.csv` gives mean vulnerability, mean risk and the share of cells and households at high risk per scenario, SSP and period, for the catchment cells with alien-tree data and for the whole study area. The scenarios act only through this vulnerability indicator; there is no hydrological feedback.
+Scenario layers are scored with the base normalisation bounds, and risk is computed per scenario (`ALIEN_SCN` in `_targets.R`; files with a `_<scn>` suffix, base keeps the original names). "High risk" is fixed at the 80th percentile of historical median risk in the base scenario. `outputs/tables/scenario_summary.csv` gives mean vulnerability, mean risk and the share of cells and households at high risk per scenario, SSP and period for the study area. The scenarios act only through this vulnerability indicator; there is no hydrological feedback.
 
-On the map, an **Invasives scenario** selector switches the scenario, **Difference from base scenario** shows the change in risk or vulnerability, and the **Weights** panel sets each indicator's weight within its component (0–5; defaults from the register). The composite layers and the location query are recomputed in the browser with the same steps as stages 40–50 (checked against the R output by `R/70_visualisation/702_check_visualisation_map_engine.R`). The URL keeps the layer, scenario and any changed weights, e.g. `index.html#cmp:risk&scn=all_clr&w=aridity_index:0`.
+On the map, an **Invasives scenario** selector switches the scenario, **Difference from base scenario** shows the change in risk or vulnerability, and the **Weights** panel sets the weight of each block within its component and of each indicator within its block (0–5; defaults from `block_weights.csv` and the register). The composite layers and the location query are recomputed in the browser with the same steps as stages 40–50 (checked against the R output by `R/70_visualisation/702_check_visualisation_map_engine.R`). The URL keeps the layer, scenario and any changed weights, e.g. `index.html#cmp:risk&scn=all_clr&w=aridity_index:0,b.vulnerability.household:2`.
 
-Indicators that have alternatives (for example stocking pressure instead of livestock density and grazing capacity, or riparian alien trees instead of all alien trees) show a drop-down in the Weights panel; the composite layers then use the selected indicator. Alternatives are listed in the register column `alt_of` and built in stage 30; the R composites (stages 40–50) use the primary indicators. In the indicator catalogue, risk direction is shown as **+** (higher values mean higher risk) or **−** (higher values mean lower risk).
+Indicators that have alternatives (for example grazing capacity instead of stocking pressure, riparian alien trees instead of all alien trees, or all rural households instead of agricultural households) show a drop-down in the Weights panel; the composite layers then use the selected indicator. Alternatives are listed in the register column `alt_of` and built in stage 30; the R composites (stages 40–50) use the primary indicators. In the indicator catalogue, risk direction is shown as **+** (higher values mean higher risk) or **−** (higher values mean lower risk).
 
 ## Repository structure
 
@@ -52,9 +56,9 @@ R/
   00_setup/                 project folders
   10_download/              raw data downloads (101-113)
   20_prepare/               source-specific preparation (201-213)
-  30_indicators/            indicator_register.csv: one row per indicator
-  40_components/            component scores (in development)
-  50_risk/                  risk scores (in development)
+  30_indicators/            indicator_register.csv (one row per indicator), block_weights.csv
+  40_components/            component scores (functions/composite_functions.R)
+  50_risk/                  risk scores (functions/composite_functions.R)
   60_validation/            validation (in development)
   70_visualisation/         701: interactive Leaflet map; 702: map engine check
   80_export/                exports

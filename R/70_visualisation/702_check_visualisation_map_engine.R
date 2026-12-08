@@ -7,9 +7,9 @@
 # share) for a period, invasives scenario and weights.
 #   1. Register weights, every scenario x period: JS vs the stage 40-50
 #      rasters (max abs diff, NA pattern, high share mismatches).
-#   2. One random weight set and two sets of alternative indicators
-#      (register alt_of, e.g. stocking_pressure for livestock_density and
-#      grazing_capacity): R rebuilt with make_components(w = ...) and
+#   2. One random set of indicator and block weights, and two sets of
+#      alternative indicators (register alt_of, e.g. grazing_capacity for
+#      stocking_pressure): R rebuilt with make_components(w = ...) and
 #      make_risk() in a temporary folder, compared with JS for every
 #      scenario x period.
 #   3. Scenario sanity on the R rasters: all_clr V <= base V <= rip_inv V,
@@ -97,18 +97,23 @@ res <- list(compare("data/processed/risk", cdir, NULL, "register"))
 # 2. Random weights and alternative indicators (R rebuilt with the override) --
 rg <- read_indicator_register(reg, syms = FALSE, alternatives = TRUE)
 rg <- rg[rg$component %in% COMPONENTS, ]
-w0 <- setNames(ifelse(rg$active, rg$weight, 0), rg$id)
+bt <- read_blocks("R/30_indicators/block_weights.csv", rg)
+w0 <- c(setNames(ifelse(rg$active, rg$weight, 0), rg$id), setNames(bt$weight, bt$key))
 set.seed(702)
 wr <- w0
-wr[rg$active] <- sample(seq(0, 5, 0.5), sum(rg$active), replace = TRUE)
-for (cp in COMPONENTS) if (all(wr[rg$component == cp] == 0)) wr[rg$id[rg$component == cp & rg$active][1]] <- 1
+wr[rg$id[rg$active]] <- sample(seq(0, 5, 0.5), sum(rg$active), replace = TRUE)
+wr[bt$key] <- sample(seq(0.5, 5, 0.5), nrow(bt), replace = TRUE)
+for (k in unique(paste(rg$component, rg$block))) {
+  i <- rg$id[paste(rg$component, rg$block) == k & rg$active]
+  if (all(wr[i] == 0)) wr[i[1]] <- 1
+}
 alt <- function(sw) { w <- w0; for (a in names(sw)) { w[strsplit(sw[[a]], ";")[[1]]] <- 0; w[a] <- 1 }; w }
 alt_of <- setNames(rg$alt_of, rg$id)
 sets <- list(
   random_1 = wr,
-  alternatives_1 = alt(alt_of[c("rainfed_crop_reliance", "stocking_pressure", "alien_riparian",
-                                "unimproved_water_2022", "swsa_surface")]),
-  alternatives_2 = alt(alt_of[c("biomass_gpp", "alien_invasive_only", "unimproved_water_2011", "swsa_ground")])
+  alternatives_1 = alt(alt_of[c("grazing_capacity", "alien_riparian", "unimproved_water_2011",
+                                "settlement_households")]),
+  alternatives_2 = alt(alt_of[c("biomass_gpp", "annual_rainfall")])
 )
 for (k in names(sets)) {
   w   <- sets[[k]]

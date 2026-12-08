@@ -71,7 +71,12 @@ GCM_SCALE <- 10000
 # weights for alternatives. `upstream` is converted to symbols so that
 # tarchetypes::tar_map() makes each indicator depend on the stage-20 target
 # that writes its source file. Optional `weight` (default 1) is the weight
-# of the indicator within its component in stage 40.
+# of the indicator within its block in stage 40; `block` groups the
+# indicators of a component (block weights in block_weights.csv; empty =
+# one block named after the component); an alternative without a block
+# takes the block of the indicator it replaces. Rows of other components
+# (e.g. nbs: overlays for NbS targeting) are built in stage 30 and shown on
+# the map but are not part of the composites.
 
 read_indicator_register <- function(path, active_only = TRUE, syms = TRUE, alternatives = FALSE) {
   reg <- utils::read.csv(path, stringsAsFactors = FALSE, na.strings = c("", "NA"))
@@ -91,6 +96,11 @@ read_indicator_register <- function(path, active_only = TRUE, syms = TRUE, alter
   if (!"alt_of" %in% names(reg)) reg$alt_of <- NA_character_
   reg$alt_of <- as.character(reg$alt_of)
   reg$active <- as.logical(reg$active)
+  if (!"block" %in% names(reg)) reg$block <- NA_character_
+  reg$block <- as.character(reg$block)
+  k <- is.na(reg$block) & !is.na(reg$alt_of)
+  reg$block[k] <- reg$block[match(sub(";.*", "", reg$alt_of[k]), reg$id)]
+  reg$block[is.na(reg$block)] <- reg$component[is.na(reg$block)]
   slots <- strsplit(reg$alt_of[!is.na(reg$alt_of)], ";", fixed = TRUE)
   bad <- setdiff(unlist(slots), reg$id[reg$active])
   if (length(bad)) stop("alt_of must name active indicators: ", paste(bad, collapse = ", "))

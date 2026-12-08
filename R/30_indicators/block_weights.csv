@@ -1,0 +1,6 @@
+component,block,label,weight
+hazard,drought,Drought hazard,1
+vulnerability,land,Land and water sensitivity,1
+vulnerability,household,Household sensitivity and adaptive capacity,1
+exposure,people,People: farming households,1
+exposure,assets,Agricultural assets: cropland and livestock,1

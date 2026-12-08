@@ -2,7 +2,10 @@
 # R/functions/settlement_functions.R
 #
 # Exposure indicator 211 "Settlements": rural households per km2, from the
-# DWS settlement layer (Water Services Knowledge System, WSKS).
+# DWS settlement layer (Water Services Knowledge System, WSKS), and
+# prepare_agricultural_households(): those households x the Census 2011
+# ward share of households involved in agriculture (203), the people
+# indicator of exposure since 8 Dec 2026.
 #
 # The DWS layer has one polygon per settlement (median ~0.8 km2) with a
 # household count for the financial year (FinYear "April 2026"), modelled by
@@ -208,4 +211,39 @@ prepare_settlement_households <- function(dws_gdb, sanlc_file, template,
     ", p99 ", q[3], ", max ", q[4]
   )
   outs
+}
+
+
+# Exposure 211, people: agricultural households per km2 = DWS rural
+# households (prepare_settlement_households) x Census 2011 ward share of
+# households involved in agriculture (203, prepare_agriculture_reliance),
+# both on the 1 km template. Cells without households are 0. Cells with
+# households but no Census share (settlement missing from the Census layer)
+# get the household-weighted mean share of the study area.
+prepare_agricultural_households <- function(households_tif, share_tif, template, out_tif) {
+  tmpl <- terra::rast(template)
+  hh <- terra::rast(households_tif)[[1]]
+  sh <- terra::rast(share_tif)[[1]]
+  if (!terra::compareGeom(hh, sh, stopOnError = FALSE) || !terra::compareGeom(hh, tmpl, stopOnError = FALSE))
+    stop("Households, share and template grids differ.")
+  h <- terra::values(hh, mat = FALSE)
+  s <- terra::values(sh, mat = FALSE)
+  ok <- !is.na(h) & h > 0 & !is.na(s)
+  fill <- sum(h[ok] * s[ok]) / sum(h[ok])
+  gap <- !is.na(h) & h > 0 & is.na(s)
+  s[gap] <- fill
+  a <- ifelse(is.na(h), NA, ifelse(h > 0, h * s, 0))
+  out <- terra::rast(hh)
+  terra::values(out) <- a
+  out <- terra::mask(out, tmpl)
+  names(out) <- "agricultural_households_per_km2"
+  dir.create(dirname(out_tif), recursive = TRUE, showWarnings = FALSE)
+  terra::writeRaster(out, out_tif, overwrite = TRUE, datatype = "FLT4S",
+                     gdal = c("COMPRESS=DEFLATE", "TILED=YES"))
+  v <- terra::values(out, mat = FALSE)
+  message("Agricultural households: ", round(sum(v, na.rm = TRUE)), " of ",
+          round(sum(terra::values(terra::mask(hh, tmpl), mat = FALSE), na.rm = TRUE)),
+          " rural households; share filled with ", round(fill, 3), " in ", sum(gap),
+          " cells (", round(sum(h[gap])), " households)")
+  out_tif
 }

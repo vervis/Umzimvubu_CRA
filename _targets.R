@@ -59,7 +59,8 @@ NEX_PERIODS <- c(
 
 # Stage 40-50 settings: risk = geometric mean of hazard, vulnerability and
 # exposure; "high" = at or above the RISK_Q_HIGH quantile of historical
-# median risk; component cells need >= COMP_MIN_W of their indicator weight.
+# median risk; a block needs >= COMP_MIN_W of its indicator weight, and a
+# component is the weighted mean of the available blocks (block_weights.csv).
 RISK_METHOD <- "geomean"
 RISK_Q_HIGH <- 0.8
 COMP_MIN_W  <- 0.5
@@ -145,6 +146,9 @@ list(
                   "R/10_download/113_download_vulnerability_soil_pawhc.R",
                   c("data/raw/gyga/gyga_af_agg_erzd_tawcpf23mm__m_1km.tif",
                     "data/raw/gyga/gyga_af_erzd__m_1km.tif")),
+  download_target("raw_dem",
+                  "R/10_download/114_download_nbs_dem_copernicus.R",
+                  list.files("data/raw/copernicus_dem", "_DEM[.]tif$", full.names = TRUE)),
   download_target("raw_gpp",
                   "R/10_download/112_download_vulnerability_gpp.R",
                   sprintf("data/raw/gpp/gpw_grassland_gpp_%d_cra.tif", 2022:2024)),
@@ -359,6 +363,18 @@ list(
     format = "file"
   ),
 
+  # 214 NbS support: 100 m D8 flow direction (Copernicus DEM, WhiteboxTools)
+  # aligned with the MapWAPS 100 m grid, for the map's water point check
+  tar_target(
+    dem_flow,
+    prepare_dem_flow(
+      dem_tifs = raw_dem,
+      ref_tif  = raw_mapwaps[grepl("[.]tif$", raw_mapwaps)],
+      out_dir  = "data/processed/nbs/dem"
+    ),
+    format = "file"
+  ),
+
   # 211 Settlements: DWS rural households per km2
   tar_target(
     settlement_households,
@@ -370,6 +386,19 @@ list(
       out_tif_all = file.path(EXP, "settlements/dws_all_households_per_km2_1km.tif"),
       out_gpkg    = file.path(EXP, "settlements/dws_settlements_cra.gpkg"),
       categories  = "Rural"
+    ),
+    format = "file"
+  ),
+
+  # 211 People exposed: agricultural households per km2 (DWS rural households
+  # x Census 2011 ward agriculture share, 203)
+  tar_target(
+    agricultural_households,
+    prepare_agricultural_households(
+      households_tif = settlement_households[1],
+      share_tif      = agriculture_reliance[grepl("agriculture_reliance_census2011_1km[.]tif$", agriculture_reliance)],
+      template       = template_grid,
+      out_tif        = file.path(EXP, "settlements/agricultural_households_per_km2_1km.tif")
     ),
     format = "file"
   ),
@@ -419,10 +448,11 @@ list(
   # statistics and the scenario summary table
   # ==========================================================================
   tar_target(indicator_register_csv, INDICATOR_REGISTER, format = "file"),
+  tar_target(block_weights_csv, "R/30_indicators/block_weights.csv", format = "file"),
   tar_target(
     components,
     make_components(indicator_register_csv, indicator_files, NEX_PERIODS, nex_models,
-                    scns = ALIEN_SCN, min_w = COMP_MIN_W),
+                    scns = ALIEN_SCN, min_w = COMP_MIN_W, blocks = block_weights_csv),
     format = "file"
   ),
   tar_target(
@@ -442,6 +472,13 @@ list(
     format = "file"
   ),
 
+  tar_target(
+    indicator_influence,
+    indicator_influence(indicator_register_csv, components, out = "outputs/tables/indicator_influence.csv",
+                        min_w = COMP_MIN_W, blocks = block_weights_csv),
+    format = "file"
+  ),
+
   # ==========================================================================
   # 70 Visualisation
   # ==========================================================================
@@ -450,7 +487,7 @@ list(
   tar_target(
     indicator_map,
     run_script(script_701, "outputs/maps/umzimvubu_cra_indicators_leaflet.html",
-               indicator_files, indicator_register_csv, framework_xlsx,
+               indicator_files, indicator_register_csv, block_weights_csv, framework_xlsx,
                catchment_shp, district_shp, hazards_nex, components, risk),
     format = "file"
   ),

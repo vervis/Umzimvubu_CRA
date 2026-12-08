@@ -36,9 +36,12 @@
 #      Values / Scores / Change from historical, period, emissions (SSP) and
 #      invasives scenario selectors, ensemble statistic and difference from
 #      the base scenario for composites, weights (sliders, reset, CSV
-#      export), hatching toggle, opacity, boundaries, basemaps, legend,
+#      export; indicator weights within blocks and block weights within
+#      components, as stages 40-50), hatching toggle, opacity, boundaries, basemaps, legend,
 #      About & data sources, location query with a per-GCM chart.
-#      URL hash: #<id>[&scn=<scenario>][&w=<id>:<weight>,...].
+#      URL hash: #<id>[&scn=<scenario>][&w=<id or block key>:<weight>,...],
+#      block keys b.<component>.<block>. Rows of component nbs (SWSA
+#      overlays for NbS targeting) are shown as layers, not in composites.
 #      Saved to outputs/maps/umzimvubu_cra_indicators_leaflet.html.
 # ============================================================================
 
@@ -52,8 +55,10 @@ library(jsonlite)
 
 source("R/functions/pipeline_helpers.R")
 source("R/functions/indicator_functions.R")
+source("R/functions/composite_functions.R")
 
 reg_csv  <- "R/30_indicators/indicator_register.csv"
+blk_csv  <- "R/30_indicators/block_weights.csv"
 fw_xlsx  <- "../CRA_data_sources_Claude.xlsx"
 ind_dir  <- "data/processed/indicators"
 cmp_dir  <- "data/processed/components"
@@ -106,8 +111,7 @@ roi <- st_bbox(box)
 
 # 2. Framework -----------------------------------------------------------------
 
-reg <- read.csv(reg_csv, stringsAsFactors = FALSE, na.strings = c("", "NA"))
-if (!"weight" %in% names(reg)) reg$weight <- 1
+reg <- as.data.frame(read_indicator_register(reg_csv, active_only = FALSE, syms = FALSE))
 
 if (file.exists(fw_xlsx)) {
   x  <- as.data.frame(read_excel(fw_xlsx, sheet = "Indicators", skip = 1))
@@ -139,7 +143,8 @@ ind$label <- ifelse(is.na(ind$label), ind$id, ind$label)
 ind$fv <- file.path(ind_dir, ind$cdir, paste0(ind$id, "_value.tif"))
 ind$fs <- file.path(ind_dir, ind$cdir, paste0(ind$id, "_score.tif"))
 ind$fb <- file.path(ind_dir, ind$cdir, paste0(ind$id, "_bounds.csv"))
-ind$built <- file.exists(ind$fv) & file.exists(ind$fs)
+ind$built <- file.exists(ind$fv) & file.exists(ind$fs) &
+  ind$id %in% reg$id[reg$active | !is.na(reg$alt_of)]
 if (!any(ind$built)) stop("No indicator outputs found in ", ind_dir)
 
 pinfo <- function(p) {
@@ -227,16 +232,15 @@ cmp <- NULL
 cf  <- list.files(cmp_dir, "_components\\.csv$", full.names = TRUE)
 if (length(cf) && !is.null(rs)) {
   ct <- read.csv(cf[1], stringsAsFactors = FALSE)
-  if (!"alt_of" %in% names(reg)) reg$alt_of <- NA
-  ra <- reg[(as.logical(reg$active) | !is.na(reg$alt_of)) & reg$id %in% ind$id[ind$built], ]
-  ra$weight[is.na(ra$weight)] <- 1
-  ra$weight[!as.logical(ra$active)] <- 0
+  ra <- reg[(reg$active | !is.na(reg$alt_of)) & reg$component %in% COMPONENTS & reg$id %in% ind$id[ind$built], ]
+  ra$weight[!ra$active] <- 0
+  bt <- read_blocks(blk_csv, ra)
   # slots: one per active indicator, with the alternatives that can replace
   # it (alt_of; a second id there is also switched off, e.g. stocking_pressure
   # replaces livestock_density and grazing_capacity)
-  slots <- function(a) lapply(a$id[as.logical(a$active)], function(id) {
+  slots <- function(a) lapply(a$id[a$active], function(id) {
     al <- a[!is.na(a$alt_of) & sub(";.*", "", a$alt_of) == id, ]
-    list(id = id, alts = I(al$id),
+    list(id = id, block = a$block[a$id == id], alts = I(al$id),
          rep = setNames(lapply(al$alt_of, function(z) I(strsplit(z, ";")[[1]][-1])), al$id))
   })
   cmp <- list(
@@ -244,7 +248,11 @@ if (length(cf) && !is.null(rs)) {
     q_high = rs$q_high[1], min_w = ct$min_w[1],
     comps = lapply(setNames(nm = c("hazard", "vulnerability", "exposure")), function(cp) {
       a <- ra[ra$component == cp, ]
-      list(ids = I(a$id), w = I(a$weight), dyn = any(a$temporal == "nex"), slots = slots(a))
+      b <- bt[bt$component == cp & bt$block %in% a$block, ]
+      list(ids = I(a$id), w = I(a$weight), bk = I(match(a$block, b$block) - 1L),
+           blocks = lapply(seq_len(nrow(b)), function(j) list(key = b$key[j], block = b$block[j],
+                                                              label = b$label[j], w = b$weight[j])),
+           dyn = any(a$temporal == "nex"), slots = slots(a))
     }),
     scn_ids = I(ind$id[ind$scn])
   )
@@ -450,6 +458,13 @@ css <- r"---[
 .cra-wr .wv,.cra-wr .ws{text-align:right;font-variant-numeric:tabular-nums}
 .cra-wr .ws{color:#777}
 .cra-wr.z{color:#aaa}
+.cra-wr.in{margin-left:18px}
+.cra-wb{display:grid;grid-template-columns:1fr 92px 26px 34px;gap:4px;align-items:center;margin:3px 0 1px 8px;font-size:11px;font-weight:600}
+.cra-wb span.l{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.cra-wb input[type=range]{width:92px;margin:0}
+.cra-wb .wv,.cra-wb .ws{text-align:right;font-variant-numeric:tabular-nums}
+.cra-wb .ws{color:#777}
+.cra-wb.z{color:#aaa}
 .cra-wt button{font-size:11px;padding:2px 6px;cursor:pointer}
 .cra-badge{display:inline-block;font-size:10px;font-weight:600;color:#fff;background:#b35806;border-radius:3px;padding:0 4px;margin-left:5px;vertical-align:middle}
 .cra-legend .sn{color:#555;font-size:11px;margin-top:4px;font-style:italic}
@@ -657,21 +672,33 @@ function(el, x, cfg) {
       return o;
     };
     var ws = function(cp) { return C.comps[cp].ids.map(function(id) { return W[id]; }); };
-    var wkey = function(cp) { return ws(cp).join(','); };
+    var bws = function(cp) { return C.comps[cp].blocks.map(function(b) { return W[b.key]; }); };
+    var wkey = function(cp) { return ws(cp).join(',') + '|' + bws(cp).join(','); };
+    // block totals of indicator weights and the within-block limits
+    var btot = function(cp, w) {
+      var z = C.comps[cp], t = z.blocks.map(function() { return 0; });
+      for (var i = 0; i < w.length; i++) if (w[i] > 0) t[z.bk[i]] += w[i];
+      return t;
+    };
     var wall = function() { return wkey('hazard') + '/' + wkey('vulnerability') + '/' + wkey('exposure'); };
-    // weighted mean of static scores, as wmean() in composite_functions.R
+    // two-level weighted mean of static scores, as cmean() in
+    // composite_functions.R: blocks (min_w of the block weight), then the
+    // available blocks
     var comp = function(cp, scn, ks) {
-      var ids = C.comps[cp].ids, w = ws(cp), sc = ids.some(function(id) { return SID[id]; }) ? scn : 'base';
+      var z = C.comps[cp], ids = z.ids, bk = z.bk, w = ws(cp), sc = ids.some(function(id) { return SID[id]; }) ? scn : 'base';
       var key = cp + '|' + sc + '|' + wkey(cp), c = ks ? null : CP.get(key);
       if (c) return c;
       var n = ks ? ks.length : NC1, a = ids.map(function(id, i) { return w[i] > 0 ? sind(id, sc, ks) : null; }), out = new Float64Array(n);
-      var tot = 0, ni = w.length;
-      for (var i = 0; i < ni; i++) tot += w[i];
-      var lim = C.min_w * tot;
+      var ni = w.length, tb = btot(cp, w), bw = bws(cp), nb = tb.length, bn = new Float64Array(nb), bd = new Float64Array(nb);
       for (var j = 0; j < n; j++) {
+        for (var b = 0; b < nb; b++) { bn[b] = 0; bd[b] = 0; }
+        for (var i2 = 0; i2 < ni; i2++) { if (!(w[i2] > 0)) continue; var x = a[i2][j]; if (x === x) { bn[bk[i2]] += w[i2] * x; bd[bk[i2]] += w[i2]; } }
         var num = 0, den = 0;
-        for (var i2 = 0; i2 < ni; i2++) { if (!(w[i2] > 0)) continue; var x = a[i2][j]; if (x === x) { num += w[i2] * x; den += w[i2]; } }
-        out[j] = den >= lim ? Math.fround(num / den) : NaN;
+        for (var b2 = 0; b2 < nb; b2++) {
+          if (!(tb[b2] > 0) || !(bw[b2] > 0) || !(bd[b2] > 0) || bd[b2] < C.min_w * tb[b2]) continue;
+          num += bw[b2] * (bn[b2] / bd[b2]); den += bw[b2];
+        }
+        out[j] = den > 0 ? Math.fround(num / den) : NaN;
       }
       return ks ? out : CP.set(key, out);
     };
@@ -679,22 +706,27 @@ function(el, x, cfg) {
     var haz = function(p, ks) {
       var key = p + '|' + wkey('hazard'), c = ks ? null : HZ.get(key);
       if (c) return c;
-      var ids = C.comps.hazard.ids, w = ws('hazard'), n = ks ? ks.length : NC1, ni = ids.length;
+      var ids = C.comps.hazard.ids, bk = C.comps.hazard.bk, w = ws('hazard'), n = ks ? ks.length : NC1, ni = ids.length;
       var nx = ids.map(function(id) { return !!NEX[id]; });
-      var a = ids.map(function(id) { return NEX[id] ? hind(id, p, ks) : sind(id, 'base', ks); });
-      var out = new Float64Array(nm * n), tot = 0;
-      for (var i = 0; i < ni; i++) tot += w[i];
-      var lim = C.min_w * tot;
+      var a = ids.map(function(id, i) { return !(w[i] > 0) ? null : NEX[id] ? hind(id, p, ks) : sind(id, 'base', ks); });
+      var out = new Float64Array(nm * n), tb = btot('hazard', w), bw = bws('hazard'), nb = tb.length;
+      var bn = new Float64Array(nb), bd = new Float64Array(nb);
       for (var j = 0; j < n; j++) {
         var o = j * nm;
         for (var m = 0; m < nm; m++) {
-          var num = 0, den = 0;
+          for (var b = 0; b < nb; b++) { bn[b] = 0; bd[b] = 0; }
           for (var i2 = 0; i2 < ni; i2++) {
+            if (!(w[i2] > 0)) continue;
             var x;
             if (nx[i2]) { var u = a[i2][o + m]; if (u === 65535) continue; x = u / GS; } else { x = a[i2][j]; if (x !== x) continue; }
-            num += w[i2] * x; den += w[i2];
+            bn[bk[i2]] += w[i2] * x; bd[bk[i2]] += w[i2];
           }
-          out[o + m] = den >= lim ? num / den : NaN;
+          var num = 0, den = 0;
+          for (var b2 = 0; b2 < nb; b2++) {
+            if (!(tb[b2] > 0) || !(bw[b2] > 0) || !(bd[b2] > 0) || bd[b2] < C.min_w * tb[b2]) continue;
+            num += bw[b2] * (bn[b2] / bd[b2]); den += bw[b2];
+          }
+          out[o + m] = den > 0 ? num / den : NaN;
         }
       }
       return ks ? out : HZ.set(key, out);
@@ -840,7 +872,7 @@ function(el, x, cfg) {
   var SCN = A(cfg.scns), SID = {}, NEX = {};
   if (C) A(C.scn_ids).forEach(function(id) { SID[id] = true; });
   if (N) Object.keys(N.ind).forEach(function(id) { NEX[id] = true; });
-  if (C) Object.keys(C.comps).forEach(function(cp) { C.comps[cp].ids = A(C.comps[cp].ids); C.comps[cp].w = A(C.comps[cp].w); });
+  if (C) Object.keys(C.comps).forEach(function(cp) { var z = C.comps[cp]; z.ids = A(z.ids); z.w = A(z.w); z.bk = A(z.bk); z.blocks = A(z.blocks); });
   var ED = {N: N, Q: Q, B: B, C: C, aea: cfg.aea, nex: NEX, sid: SID, hist: cfg.pk.hist};
   var EN = ENGINE(ED), AE = EN.AE, nv = EN.nv, score = EN.score, stv = EN.stv, sts = EN.sts, W = EN.W, RW = {};
   var nm = N ? N.models.length : 0, ncell = N ? N.nc * N.nr : 0;
@@ -900,6 +932,7 @@ function(el, x, cfg) {
   if (C) ['hazard', 'vulnerability', 'exposure'].forEach(function(cp) {
     var z = C.comps[cp];
     if (z) A(z.ids).forEach(function(id, j) { RW[id] = W[id] = A(z.w)[j]; CIDS.push(id); });
+    if (z) A(z.blocks).forEach(function(b) { RW[b.key] = W[b.key] = b.w; CIDS.push(b.key); });
   });
   var custom = function() { return CIDS.some(function(id) { return W[id] !== RW[id]; }); };
   // slots: primary indicator + alternatives (SL = selected id per slot; an
@@ -993,7 +1026,8 @@ function(el, x, cfg) {
   if (C && N) {
     var CPL = {hazard: 'Hazard (H)', vulnerability: 'Vulnerability (V)', exposure: 'Exposure (E)'};
     h += '<details class="cra-sec cra-wt"><summary class="cra-h" style="display:list-item">Weights</summary>' +
-      '<div class="m">Weight of each indicator within its component (0 = off); the share is of the component total. ' +
+      '<div class="m">Each component is the weighted mean of its blocks (bold rows), each block the weighted mean of its indicators ' +
+      '(0 = off); shares are of the block or component total. A block with no data in a cell (e.g. household indicators outside settlements) is left out there. ' +
       'Where a drop-down is shown, an alternative indicator can replace the primary one. ' +
       'Composite layers and the location query are recomputed in the browser.</div>' +
       '<div class="cra-sr">' + esc(A(cfg.tree).length ? A(cfg.tree)[0].code : C.subrisk) + '</div>';
@@ -1001,14 +1035,18 @@ function(el, x, cfg) {
       var z = C.comps[cp];
       if (!z || !A(z.ids).length) return;
       h += '<div class="cra-wc">' + CPL[cp] + '</div>';
-      A(z.slots).forEach(function(s) {
+      A(z.blocks).forEach(function(bb, bi) {
+        if (A(z.blocks).length > 1) h += '<div class="cra-wb" data-key="' + esc(bb.key) + '" data-cp="' + cp + '"><span class="l" title="' + esc(bb.label) + '">' + esc(bb.label) + '</span>' +
+          '<input type="range" min="0" max="5" step="0.5" value="' + W[bb.key] + '"><span class="wv"></span><span class="ws"></span></div>';
+      A(z.slots).filter(function(s) { return s.block === bb.block; }).forEach(function(s) {
         var lab = function(id) { return idx[id] ? idx[id].label : id; }, al = A(s.alts);
         var nm0 = al.length ? '<select class="cra-wsel" title="Primary indicator or an alternative; composites use the one selected">' +
           [s.id].concat(al).map(function(id, j) { return opt(id, lab(id) + (j ? ' (alternative)' : ''), id === SL[s.id]); }).join('') + '</select>' :
           '<span class="l" title="' + esc(lab(s.id)) + '">' + esc(lab(s.id)) + '</span>';
-        h += '<div class="cra-wr" data-slot="' + esc(s.id) + '" data-cp="' + cp + '">' + nm0 +
+        h += '<div class="cra-wr' + (A(z.blocks).length > 1 ? ' in' : '') + '" data-slot="' + esc(s.id) + '" data-cp="' + cp + '" data-bk="' + esc(bb.key) + '">' + nm0 +
           '<input type="range" min="0" max="5" step="0.5" value="' + W[SL[s.id]] + '">' +
           '<span class="wv"></span><span class="ws"></span></div>';
+      });
       });
     });
     h += '<div class="m" style="margin-top:6px">Risk = ' + esc(C.method === 'geomean' ? 'geometric mean of H, V and E' : C.method) +
@@ -1595,10 +1633,18 @@ function(el, x, cfg) {
   var wsync = function() {
     if (scnSel) scnSel.value = st.scn;
     if (!C || !N) return;
-    var tot = {};
-    each('.cra-wr', function(e) { tot[e.dataset.cp] = (tot[e.dataset.cp] || 0) + (W[SL[e.dataset.slot]] || 0); });
+    var tot = {}, btt = {};
+    each('.cra-wr', function(e) { if (!OFF[e.dataset.slot]) tot[e.dataset.bk] = (tot[e.dataset.bk] || 0) + (W[SL[e.dataset.slot]] || 0); });
+    each('.cra-wb', function(e) { if (tot[e.dataset.key] > 0) btt[e.dataset.cp] = (btt[e.dataset.cp] || 0) + (W[e.dataset.key] || 0); });
+    each('.cra-wb', function(e) {
+      var k = e.dataset.key, w = W[k] || 0, t = btt[e.dataset.cp], r = e.querySelector('input'), live = tot[k] > 0;
+      if (+r.value !== w) r.value = w;
+      e.querySelector('.wv').textContent = w;
+      e.querySelector('.ws').textContent = !live ? 'off' : t > 0 ? Math.round(100 * w / t) + '%' : '-';
+      e.className = 'cra-wb' + (w === 0 || !live ? ' z' : '') + (w !== RW[k] ? ' c' : '');
+    });
     each('.cra-wr', function(e) {
-      var s = e.dataset.slot, id = SL[s], w = W[id] || 0, t = tot[e.dataset.cp], r = e.querySelector('input'), sel = e.querySelector('select');
+      var s = e.dataset.slot, id = SL[s], w = W[id] || 0, t = tot[e.dataset.bk], r = e.querySelector('input'), sel = e.querySelector('select');
       var off = OFF[s];
       if (sel && sel.value !== id) sel.value = id;
       r.disabled = !!off;
@@ -1606,7 +1652,7 @@ function(el, x, cfg) {
       e.querySelector('.wv').textContent = off ? '' : w;
       e.querySelector('.ws').textContent = off ? 'off' : t > 0 ? Math.round(100 * w / t) + '%' : '-';
       e.title = off ? 'Replaced by ' + (idx[off] ? idx[off].label : off) : '';
-      e.className = 'cra-wr' + (w === 0 || off ? ' z' : '') + (id !== s || w !== RW[s] ? ' c' : '');
+      e.className = 'cra-wr' + (e.classList.contains('in') ? ' in' : '') + (w === 0 || off ? ' z' : '') + (id !== s || w !== RW[s] ? ' c' : '');
     });
     var th = thrKnown();
     each('.cra-thr', function(e) { e.textContent = th != null ? sfmt(th) : '(computed when a composite layer is shown)'; });
@@ -1619,6 +1665,9 @@ function(el, x, cfg) {
   };
   each('.cra-wr input', function(e) {
     e.addEventListener('input', function() { W[SL[this.parentNode.dataset.slot]] = +this.value; wchange(); });
+  });
+  each('.cra-wb input', function(e) {
+    e.addEventListener('input', function() { W[this.parentNode.dataset.key] = +this.value; wchange(); });
   });
   each('.cra-wr select', function(e) {
     e.addEventListener('change', function() { select(this.parentNode.dataset.slot, this.value); wsync(); draw(); });

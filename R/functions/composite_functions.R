@@ -5,12 +5,17 @@
 # register, propagating GCM uncertainty from the per-GCM indicator scores
 # written by make_indicator() (stage 30), for each invasives scenario.
 #
-# make_components(): component index = weighted mean of indicator scores
-#   (register `weight`, default 1, or the override `w`), ignoring NA
-#   indicators; a cell is NA when the available weight is < min_w of the
-#   component total. Alternatives (register `alt_of`) have weight 0 unless
-#   `w` gives them one, e.g. w = c(stocking_pressure = 1,
-#   livestock_density = 0, grazing_capacity = 0).
+# make_components(): two levels (8 Dec 2026). Block index = weighted mean of
+#   the indicator scores in a block (register `block` and `weight`, default
+#   1), ignoring NA indicators; a block is NA when the available weight is
+#   < min_w of the block total. Component index = weighted mean of the
+#   available blocks (block_weights.csv), NA only where no block is
+#   available (e.g. V outside settlements = land block, since the household
+#   shares are NA there). Blocks whose indicators all have weight 0 drop out.
+#   The override `w` takes indicator ids and block keys "b.<component>.<block>",
+#   e.g. w = c(grazing_capacity = 1, stocking_pressure = 0,
+#   b.vulnerability.household = 2). Alternatives (register `alt_of`) have
+#   weight 0 unless `w` gives them one.
 #   - components with only static indicators: one layer
 #     <out>/<subrisk>_<component>_index.tif; if an indicator has scenario
 #     layers ("{scn}" in src), one file per scenario, _<scn> suffix for
@@ -32,6 +37,14 @@
 #     base scenario over the CRA extent (one fixed reference for all
 #     scenarios and periods);
 #   <out>/<subrisk>_risk_settings.csv: one row per scenario.
+#
+# indicator_influence(): nominal weight and actual influence of each active
+#   indicator on its component (Becker et al. 2017): Spearman correlation
+#   with the component, share of the component variance (weight x
+#   covariance / variance), and leave-one-out stability (Spearman and
+#   top-20% overlap of the component without the indicator). V and E for the
+#   base scenario, H for the historical period from the ensemble-median
+#   scores.
 #
 # summarise_scenarios(): per scenario x SSP x period, mean vulnerability,
 #   mean median risk, share of cells and households at or above the
@@ -69,7 +82,30 @@ wmean <- function(rr, w, min_w) {
     num <- num + w[k] * terra::ifel(ok, rr[[k]], 0)
     den <- den + w[k] * ok
   }
-  terra::ifel(den >= min_w * sum(w), num / den, NA)
+  terra::ifel(den > 0 & den >= min_w * sum(w), num / den, NA)
+}
+
+read_blocks <- function(blocks, reg, w = NULL) {
+  bt <- if (length(blocks) && file.exists(blocks)) utils::read.csv(blocks, stringsAsFactors = FALSE) else
+    data.frame(component = character(), block = character(), label = character(), weight = numeric())
+  k <- unique(reg[reg$component %in% COMPONENTS, c("component", "block")])
+  k <- k[!paste(k$component, k$block) %in% paste(bt$component, bt$block), ]
+  if (nrow(k)) bt <- rbind(bt, data.frame(component = k$component, block = k$block, label = k$block, weight = 1))
+  bt$key <- paste("b", bt$component, bt$block, sep = ".")
+  if (length(w)) {
+    i <- match(names(w), bt$key)
+    bt$weight[i[!is.na(i)]] <- as.numeric(w[!is.na(i)])
+  }
+  bt
+}
+
+# two-level weighted mean: blocks of indicators (min_w within a block), then
+# the available blocks
+cmean <- function(rr, a, bt, min_w) {
+  b <- bt[bt$weight > 0 & bt$block %in% a$block, ]
+  if (!nrow(b)) stop(a$component[1], ": no block with weight > 0.")
+  bl <- lapply(b$block, function(k) { i <- which(a$block == k); wmean(rr[i], a$weight[i], min_w) })
+  wmean(bl, b$weight, 0)
 }
 
 sfx <- function(scn) ifelse(scn %in% c("base", "all"), "", paste0("_", scn))
@@ -77,14 +113,18 @@ sfx <- function(scn) ifelse(scn %in% c("base", "all"), "", paste0("_", scn))
 
 make_components <- function(register, indicator_files, periods, models, scns = "base",
                             w = NULL, out_dir = "data/processed/components",
-                            ind_dir = "data/processed/indicators", min_w = 0.5) {
+                            ind_dir = "data/processed/indicators", min_w = 0.5,
+                            blocks = "R/30_indicators/block_weights.csv") {
   force(indicator_files)
   reg <- read_indicator_register(register, syms = FALSE, alternatives = TRUE)
   reg$weight[!reg$active] <- 0
+  bt <- read_blocks(blocks, reg[reg$component %in% COMPONENTS, ], w)
   if (length(w)) {
-    bad <- setdiff(names(w), reg$id)
-    if (is.null(names(w)) || length(bad)) stop("Unknown ids in w: ", paste(bad, collapse = ", "))
-    reg$weight[match(names(w), reg$id)] <- as.numeric(w)
+    if (is.null(names(w))) stop("w must be named.")
+    bad <- setdiff(names(w), c(reg$id, bt$key))
+    if (length(bad)) stop("Unknown ids in w: ", paste(bad, collapse = ", "))
+    k <- names(w) %in% reg$id
+    reg$weight[match(names(w)[k], reg$id)] <- as.numeric(w[k])
   }
   reg <- reg[reg$component %in% COMPONENTS & reg$weight > 0, ]
   reg$scn <- has_scn(reg$src)
@@ -100,14 +140,17 @@ make_components <- function(register, indicator_files, periods, models, scns = "
       a <- reg[reg$subrisk == s & reg$component == cp, ]
       if (!nrow(a)) stop("Sub-risk ", s, " has no active ", cp, " indicators.")
       dyn <- any(a$temporal == "nex")
+      b <- bt[bt$component == cp, ]
       row <- function(sc, f) data.frame(subrisk = s, component = cp, scenario = sc, dynamic = dyn,
                                         file = f, indicators = paste(a$id, collapse = ";"),
-                                        weights = paste(a$weight, collapse = ";"))
+                                        weights = paste(a$weight, collapse = ";"),
+                                        blocks = paste(a$block, collapse = ";"),
+                                        block_weights = paste(b$block, b$weight, sep = ":", collapse = ";"))
       if (!dyn) {
         for (sc in if (any(a$scn)) scns else "all") {
           sf <- file.path(ind_dir, cp, paste0(a$id, "_score", ifelse(a$scn, sfx(sc), ""), ".tif"))
           f <- file.path(out_dir, paste0(s, "_", cp, "_index", sfx(sc), ".tif"))
-          x <- wmean(lapply(sf, function(z) terra::rast(z)[[1]]), a$weight, min_w)
+          x <- cmean(lapply(sf, function(z) terra::rast(z)[[1]]), a, b, min_w)
           names(x) <- "baseline"
           terra::writeRaster(x, f, overwrite = TRUE, datatype = "FLT4S", gdal = gdal)
           out <- c(out, f)
@@ -124,7 +167,7 @@ make_components <- function(register, indicator_files, periods, models, scns = "
           read_gcm_scores(file.path(ind_dir, cp, "gcm", paste0(a$id[k], "_score_", p, ".tif")))
         })
         g <- terra::rast(lapply(models, function(m) {
-          wmean(lapply(rr, function(z) if (terra::nlyr(z) > 1) z[[m]] else z), a$weight, min_w)
+          cmean(lapply(rr, function(z) if (terra::nlyr(z) > 1) z[[m]] else z), a, b, min_w)
         }))
         names(g) <- models
         f <- file.path(out_dir, "gcm", paste0(s, "_", cp, "_index_", p, ".tif"))
@@ -239,6 +282,63 @@ summarise_scenarios <- function(component_files, risk_files, alien_file, househo
   }
   tab <- do.call(rbind, rows)
   tab$households_high_share <- tab$households_high / tab$households
+  dir.create(dirname(out), recursive = TRUE, showWarnings = FALSE)
+  utils::write.csv(tab, out, row.names = FALSE)
+  out
+}
+
+
+indicator_influence <- function(register, component_files, out, min_w = 0.5,
+                                ind_dir = "data/processed/indicators",
+                                blocks = "R/30_indicators/block_weights.csv") {
+  force(component_files)
+  reg <- read_indicator_register(register, syms = FALSE, alternatives = FALSE)
+  reg <- reg[reg$component %in% COMPONENTS & reg$weight > 0, ]
+  bt <- read_blocks(blocks, reg)
+  vm <- function(cp, ids, w) {
+    b <- bt[bt$component == cp & bt$weight > 0 & bt$block %in% reg$block[match(ids, reg$id)], ]
+    num <- den <- 0
+    for (k in seq_len(nrow(b))) {
+      i <- ids[reg$block[match(ids, reg$id)] == b$block[k]]
+      if (!length(i)) next
+      wi <- w[i]
+      x <- S[, i, drop = FALSE]
+      n0 <- rowSums(sweep(ifelse(is.na(x), 0, x), 2, wi, `*`))
+      d0 <- rowSums(sweep(!is.na(x), 2, wi, `*`))
+      bv <- ifelse(d0 > 0 & d0 >= min_w * sum(wi), n0 / d0, NA)
+      ok <- !is.na(bv)
+      num <- num + b$weight[k] * ifelse(ok, bv, 0)
+      den <- den + b$weight[k] * ok
+    }
+    ifelse(den > 0, num / den, NA)
+  }
+  top <- function(x) x >= stats::quantile(x, 0.8, na.rm = TRUE)
+  rows <- list()
+  for (cp in COMPONENTS) {
+    a <- reg[reg$component == cp, ]
+    S <- sapply(seq_len(nrow(a)), function(i) {
+      r <- terra::rast(file.path(ind_dir, cp, paste0(a$id[i], "_score.tif")))
+      terra::values(r[[if (a$temporal[i] == "nex") grep("^hist", names(r))[1] else 1]], mat = FALSE)
+    })
+    colnames(S) <- a$id
+    w <- stats::setNames(a$weight, a$id)
+    C <- vm(cp, a$id, w)
+    b <- bt[bt$component == cp & bt$weight > 0 & bt$block %in% a$block, ]
+    for (i in seq_len(nrow(a))) {
+      bw <- b$weight[b$block == a$block[i]] / sum(b$weight)
+      ew <- bw * a$weight[i] / sum(a$weight[a$block == a$block[i]])
+      ok <- !is.na(S[, i]) & !is.na(C)
+      c1 <- if (nrow(a) > 1) vm(cp, a$id[-i], w[-i]) else rep(NA_real_, length(C))
+      rows[[length(rows) + 1]] <- data.frame(
+        component = cp, block = a$block[i], id = a$id[i], nominal_weight = ew,
+        spearman = stats::cor(S[ok, i], C[ok], method = "spearman"),
+        variance_share = ew * stats::cov(S[ok, i], C[ok]) / stats::var(C[ok]),
+        loo_spearman = suppressWarnings(stats::cor(C, c1, method = "spearman", use = "complete.obs")),
+        loo_top20_overlap = if (all(is.na(c1))) NA else mean(top(c1)[top(C) & !is.na(C) & !is.na(c1)]),
+        n_cells = sum(ok), period = if (any(a$temporal == "nex")) "hist (ensemble-median scores)" else "static, base")
+    }
+  }
+  tab <- do.call(rbind, rows)
   dir.create(dirname(out), recursive = TRUE, showWarnings = FALSE)
   utils::write.csv(tab, out, row.names = FALSE)
   out
