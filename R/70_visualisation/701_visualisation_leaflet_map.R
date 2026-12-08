@@ -39,6 +39,13 @@
 #      export; indicator weights within blocks and block weights within
 #      components, as stages 40-50), hatching toggle, opacity, boundaries, basemaps, legend,
 #      About & data sources, location query with a per-GCM chart.
+#      Water point check (drop button): user points (click or CSV import,
+#      client-side only); alien cover (all, invasive, plantation, riparian)
+#      within 250 m / 500 m / 1 km and in the area draining to the point
+#      (D8 trace on the 100 m Copernicus flow grid, 214, with an optional
+#      flow-path limit and snapping to the largest flow within 200 m), the
+#      alien share under each invasives scenario, and the 1 km cell's risk
+#      and vulnerability per scenario; CSV export.
 #      URL hash: #<id>[&scn=<scenario>][&w=<id or block key>:<weight>,...],
 #      block keys b.<component>.<block>. Rows of component nbs (SWSA
 #      overlays for NbS targeting) are shown as layers, not in composites.
@@ -66,6 +73,8 @@ rsk_dir  <- "data/processed/risk"
 man_csv  <- "data/processed/hazard/manifests/nex_ensemble_models_used.csv"
 stab_tif <- "outputs/maps/sensitivity_top20_frequency.tif"
 stab_csv <- "outputs/tables/sensitivity_weights.csv"
+wp_cnt   <- "data/processed/vulnerability/alien_trees/alien_counts_100m.tif"
+wp_ptr   <- "data/processed/nbs/dem/d8_pointer_100m.tif"
 out_html <- "outputs/maps/umzimvubu_cra_indicators_leaflet.html"
 opac     <- 0.8
 repo_url <- "https://github.com/vervis/Umzimvubu_CRA"
@@ -234,6 +243,21 @@ if (file.exists(stab_tif) && file.exists(stab_csv)) {
   sv <- unique(sv$variant[sv$group != "threshold"])
   qd$stab <- list(v = f32(values(rast(stab_tif))[, 1]), n = length(sv), vars = I(sv))
 }
+# water point check: 100 m D8 pointer (214) and MapWAPS counts (209) on the
+# same UTM grid, one byte per cell and layer (255 = NA), zlib-compressed
+wp <- NULL
+if (file.exists(wp_cnt) && file.exists(wp_ptr)) {
+  pr <- rast(wp_ptr)
+  cn <- extend(rast(wp_cnt), pr)
+  if (!compareGeom(cn, pr, stopOnError = FALSE)) stop("Alien counts and flow grid differ: rebuild alien_trees and dem_flow.")
+  u8 <- function(x) { x <- as.integer(round(x)); x[is.na(x)] <- 255L; writeBin(x, raw(), size = 1) }
+  z <- c(u8(values(pr, mat = FALSE)), unlist(lapply(names(cn), function(n) u8(values(cn[[n]], mat = FALSE)))))
+  epsg <- as.integer(crs(pr, describe = TRUE)$code)
+  wp <- list(x0 = xmin(pr), y1 = ymax(pr), res = res(pr)[1], nc = ncol(pr), nr = nrow(pr),
+             zone = epsg %% 100, south = epsg %/% 100 == 327, lyr = I(c("ptr", names(cn))),
+             z = base64_enc(memCompress(z, "gzip")))
+  rm(z)
+}
 pp <- regmatches(CRA_CRS, gregexpr("\\+(lat_0|lat_1|lat_2|lon_0)=[-0-9.]+", CRA_CRS))[[1]]
 aea <- setNames(as.list(as.numeric(sub(".*=", "", pp))), sub("\\+(.*)=.*", "\\1", pp))
 
@@ -401,7 +425,7 @@ cfg <- list(
   bounds = c(list(list(g = "CRA extent", col = "#555555", dash = "4 4", on = FALSE)),
              lapply(bnd, function(b) b[c("g", "col", "dash", "on")])),
   aea = aea,
-  data = as.character(toJSON(list(nx = nx, qd = qd, bnds = bnds, cmp = cmp),
+  data = as.character(toJSON(list(nx = nx, qd = qd, bnds = bnds, cmp = cmp, wp = wp),
                              auto_unbox = TRUE, na = "null", digits = NA, null = "null"))
 )
 
@@ -461,6 +485,12 @@ css <- r"---[
 .cra-q .m{color:#666;font-size:11px}
 .cra-q select{font-size:12px;max-width:220px}
 .cra-q .chart text{font-size:10px;fill:#444}
+.cra-wp .wpl td{padding:1px 3px}
+.cra-wp .wpl tr{cursor:pointer}
+.cra-wp .wpl tr.sel{background:#e3f2fd}
+.cra-wp .wpl input{width:130px;font-size:11px}
+.cra-wp button{font-size:11px;margin-right:4px;cursor:pointer}
+.cra-wp th{font-size:10px}
 .cra-wt .m,.cra-sec .m{color:#666;font-size:11px}
 .cra-wc{margin:5px 0 2px;font-weight:600}
 .cra-wr{display:grid;grid-template-columns:1fr 92px 26px 34px;gap:4px;align-items:center;margin:1px 0 1px 8px;font-size:11px}
@@ -1644,6 +1674,312 @@ function(el, x, cfg) {
     renderQ();
   });
 
+  // ---- water point check (100 m UTM grid: D8 flow 214, MapWAPS counts 209) ----
+  // Alien cover around and upslope of user points (springs, boreholes,
+  // intakes), what each invasives scenario changes there, and the 1 km
+  // cell's risk context. Client-side only: nothing is stored or sent.
+  var WP = D.wp, wpd = null, wpOn = false, wpts = [], wpSel = -1, wpL = L.layerGroup().addTo(map), wpCache = {};
+  var wpOpt = {d: 5000, snap: true};
+  var TMf = function(zone, south) {
+    var a = 6378137, f = 1 / 298.257223563, e2 = f * (2 - f), ep = e2 / (1 - e2), k0 = 0.9996, r = Math.PI / 180;
+    var l0 = (zone * 6 - 183) * r, FE = 500000, FN = south ? 10000000 : 0, e4 = e2 * e2, e6 = e4 * e2;
+    var Mf = function(p) {
+      return a * ((1 - e2 / 4 - 3 * e4 / 64 - 5 * e6 / 256) * p - (3 * e2 / 8 + 3 * e4 / 32 + 45 * e6 / 1024) * Math.sin(2 * p) +
+        (15 * e4 / 256 + 45 * e6 / 1024) * Math.sin(4 * p) - (35 * e6 / 3072) * Math.sin(6 * p));
+    };
+    return {
+      fwd: function(lon, lat) {
+        var p = lat * r, s = Math.sin(p), c = Math.cos(p), t = Math.tan(p), N = a / Math.sqrt(1 - e2 * s * s);
+        var T = t * t, C = ep * c * c, A = (lon * r - l0) * c;
+        return [FE + k0 * N * (A + (1 - T + C) * A * A * A / 6 + (5 - 18 * T + T * T + 72 * C - 58 * ep) * Math.pow(A, 5) / 120),
+                FN + k0 * (Mf(p) + N * t * (A * A / 2 + (5 - T + 9 * C + 4 * C * C) * Math.pow(A, 4) / 24 +
+                  (61 - 58 * T + T * T + 600 * C - 330 * ep) * Math.pow(A, 6) / 720))];
+      },
+      inv: function(x, y) {
+        var mu = (y - FN) / k0 / (a * (1 - e2 / 4 - 3 * e4 / 64 - 5 * e6 / 256)), e1 = (1 - Math.sqrt(1 - e2)) / (1 + Math.sqrt(1 - e2));
+        var p = mu + (3 * e1 / 2 - 27 * Math.pow(e1, 3) / 32) * Math.sin(2 * mu) + (21 * e1 * e1 / 16 - 55 * Math.pow(e1, 4) / 32) * Math.sin(4 * mu) +
+          (151 * Math.pow(e1, 3) / 96) * Math.sin(6 * mu) + (1097 * Math.pow(e1, 4) / 512) * Math.sin(8 * mu);
+        var s = Math.sin(p), c = Math.cos(p), t = Math.tan(p), C = ep * c * c, T = t * t, N = a / Math.sqrt(1 - e2 * s * s);
+        var R = a * (1 - e2) / Math.pow(1 - e2 * s * s, 1.5), Dd = (x - FE) / (N * k0);
+        var lat = p - (N * t / R) * (Dd * Dd / 2 - (5 + 3 * T + 10 * C - 4 * C * C - 9 * ep) * Math.pow(Dd, 4) / 24 +
+          (61 + 90 * T + 298 * C + 45 * T * T - 252 * ep - 3 * C * C) * Math.pow(Dd, 6) / 720);
+        var lon = l0 + (Dd - (1 + 2 * T + C) * Math.pow(Dd, 3) / 6 + (5 - 2 * C + 28 * T - 3 * C * C + 8 * ep + 24 * T * T) * Math.pow(Dd, 5) / 120) / c;
+        return [lon / r, lat / r];
+      }
+    };
+  };
+  var TM = WP ? TMf(WP.zone, WP.south) : null;
+  // D8 codes (WhiteboxTools) -> [dr, dc]; NB: neighbour offset, the code that flows back to the centre, step length
+  var D8 = {1: [-1, 1], 2: [0, 1], 4: [1, 1], 8: [1, 0], 16: [1, -1], 32: [0, -1], 64: [-1, -1], 128: [-1, 0]};
+  var NB = Object.keys(D8).map(function(c) { var o = D8[c], b = 0; Object.keys(D8).forEach(function(c2) { if (D8[c2][0] === -o[0] && D8[c2][1] === -o[1]) b = +c2; });
+    return [o[0], o[1], b, (o[0] && o[1] ? Math.SQRT2 : 1)]; });
+  var wpLoad = function() {
+    if (wpd) return Promise.resolve(wpd);
+    var bin = atob(WP.z), by = new Uint8Array(bin.length);
+    for (var i = 0; i < by.length; i++) by[i] = bin.charCodeAt(i);
+    return new Response(new Blob([by]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer().then(function(buf) {
+      var n = WP.nc * WP.nr, u = new Uint8Array(buf), o = {};
+      A(WP.lyr).forEach(function(l, j) { o[l] = u.subarray(j * n, (j + 1) * n); });
+      return (wpd = o);
+    });
+  };
+  var wpK = function(lat, lon) {
+    var e = TM.fwd(lon, lat), c = Math.floor((e[0] - WP.x0) / WP.res), r = Math.floor((WP.y1 - e[1]) / WP.res);
+    return c < 0 || r < 0 || c >= WP.nc || r >= WP.nr ? -1 : r * WP.nc + c;
+  };
+  var wpLL = function(k) {
+    var r = Math.floor(k / WP.nc), c = k - r * WP.nc, g = TM.inv(WP.x0 + (c + 0.5) * WP.res, WP.y1 - (r + 0.5) * WP.res);
+    return [g[1], g[0]];
+  };
+  // D8 flow accumulation (cells, incl. the cell itself), computed once for snapping
+  var wpAcc = null;
+  var accum = function() {
+    if (wpAcc) return wpAcc;
+    var P = wpd.ptr, nc = WP.nc, n = P.length, tg = new Int32Array(n), ind = new Uint8Array(n), a = new Float64Array(n), q = new Int32Array(n), h = 0, t = 0;
+    for (var k = 0; k < n; k++) {
+      tg[k] = -1;
+      var o = D8[P[k]];
+      if (P[k] === 255) continue;
+      a[k] = 1;
+      if (!o) continue;
+      var r = Math.floor(k / nc) + o[0], c = k % nc + o[1];
+      if (r < 0 || c < 0 || c >= nc || r >= WP.nr || wpd.ptr[r * nc + c] === 255) continue;
+      tg[k] = r * nc + c; ind[tg[k]]++;
+    }
+    for (var k2 = 0; k2 < n; k2++) if (!ind[k2] && P[k2] !== 255) q[t++] = k2;
+    while (h < t) { var x = q[h++], y = tg[x]; if (y < 0) continue; a[y] += a[x]; if (--ind[y] === 0) q[t++] = y; }
+    return (wpAcc = a);
+  };
+  var snapK = function(k, m) {
+    var a = accum(), nc = WP.nc, r0 = Math.floor(k / nc), c0 = k % nc, best = k, s = Math.ceil(m / WP.res);
+    for (var dr = -s; dr <= s; dr++) for (var dc = -s; dc <= s; dc++) {
+      var r = r0 + dr, c = c0 + dc;
+      if (r < 0 || c < 0 || r >= WP.nr || c >= nc || (dr * dr + dc * dc) * WP.res * WP.res > m * m) continue;
+      if (a[r * nc + c] > a[best]) best = r * nc + c;
+    }
+    return best;
+  };
+  // cells draining to k within dmax metres along the flow path (Infinity = whole area upstream)
+  var upslope = function(k, dmax) {
+    var P = wpd.ptr, nc = WP.nc, nr = WP.nr, out = [k], dist = [0], i = 0, lim = dmax / WP.res;
+    while (i < out.length) {
+      var x = out[i], dx = dist[i++], r = Math.floor(x / nc), c = x - r * nc;
+      for (var j = 0; j < 8; j++) {
+        var rr = r + NB[j][0], cc = c + NB[j][1];
+        if (rr < 0 || cc < 0 || rr >= nr || cc >= nc) continue;
+        var y = rr * nc + cc, d2 = dx + NB[j][3];
+        if (P[y] === NB[j][2] && d2 <= lim) { out.push(y); dist.push(d2); }
+      }
+    }
+    return out;
+  };
+  var LYR = ['mapped', 'alien', 'alien_plant', 'alien_riparian', 'rip_plant', 'rip_conv'];
+  var wsum = function(cells) {
+    var s = {n: cells.length};
+    LYR.forEach(function(l) { var v = wpd[l], t = 0; for (var i = 0; i < cells.length; i++) { var z = v[cells[i]]; if (z !== 255) t += z; } s[l] = t; });
+    return s;
+  };
+  var disc = function(k, m) {
+    var nc = WP.nc, r0 = Math.floor(k / nc), c0 = k % nc, s = Math.ceil(m / WP.res), o = [];
+    for (var dr = -s; dr <= s; dr++) for (var dc = -s; dc <= s; dc++) {
+      var r = r0 + dr, c = c0 + dc;
+      if (r >= 0 && c >= 0 && r < WP.nr && c < nc && (dr * dr + dc * dc) * WP.res * WP.res <= m * m) o.push(r * nc + c);
+    }
+    return o;
+  };
+  // alien share of the mapped area: base and the three scenarios (as stage 20)
+  var shares = function(s) {
+    var m = s.mapped;
+    if (!m) return null;
+    return {mapped: m / (s.n * 100), alien: s.alien / m, inv: (s.alien - s.alien_plant) / m, plant: s.alien_plant / m, rip: s.alien_riparian / m,
+            base: s.alien / m, rip_inv: (s.alien + s.rip_conv) / m, rip_clr: (s.alien - s.alien_riparian + s.rip_plant) / m, all_clr: s.alien_plant / m,
+            ha: s.alien * WP.res * WP.res / 100 / 10000};
+  };
+  var wpEval = function(pt) {
+    var k = wpK(pt.lat, pt.lon);
+    if (k < 0) return null;
+    var ks = wpOpt.snap ? snapK(k, 200) : k, key = ks + '|' + wpOpt.d;
+    if (Object.keys(wpCache).length > 8) wpCache = {};
+    var up = wpCache[key] || (wpCache[key] = upslope(ks, wpOpt.d));
+    var rg = [['Within 250 m', disc(k, 250)], ['Within 500 m', disc(k, 500)], ['Within 1 km', disc(k, 1000)], ['Upslope', up]];
+    var o = {k: k, ks: ks, up: up, acc: accum()[ks], rows: rg.map(function(z) { return {lab: z[0], n: z[1].length, s: shares(wsum(z[1]))}; })};
+    var cl = cell(L.latLng(pt.lat, pt.lon));
+    if (cl && C && N) {
+      var p = period() || cfg.pk.hist;
+      o.cell = {p: p, k: cl.k, r: {}, v: {}};
+      SCN.forEach(function(sc) { var r = EN.run(p, sc, new Int32Array([cl.k]), thrNow()); o.cell.r[sc] = nul(r.rq[0][0]); o.cell.v[sc] = nul(r.v[0]); });
+      o.cell.pawhc = Q.st.rz_pawhc ? stv('rz_pawhc', cl.k, 'base') : null;
+      o.cell.rdw = Q.st.rainfall_dependent_water_2022 ? stv('rainfall_dependent_water_2022', cl.k, 'base') : null;
+      if (Q.stab) { if (!Q.stab.a) Q.stab.a = EN.f32(Q.stab.v); o.cell.stab = Q.stab.a[cl.k]; }
+    }
+    return o;
+  };
+  var pct = function(x) { return x == null || !isFinite(x) ? '&ndash;' : x < 0.0005 && x > 0 ? '&lt;0.1%' : (100 * x).toFixed(x < 0.1 ? 1 : 0) + '%'; };
+  var wpPaint = function(o) {
+    wpL.clearLayers();
+    wpts.forEach(function(p, i) {
+      L.circleMarker([p.lat, p.lon], {radius: i === wpSel ? 7 : 5, color: '#08306b', weight: 2, fillColor: i === wpSel ? '#4fc3f7' : '#fff', fillOpacity: 1})
+        .bindTooltip((i + 1) + '. ' + p.name, {direction: 'right'}).on('click', function(ev) { L.DomEvent.stop(ev); wpShow(i); }).addTo(wpL);
+    });
+    if (!o) return;
+    var p = wpts[wpSel];
+    [250, 500, 1000].forEach(function(m) { L.circle([p.lat, p.lon], {radius: m, color: '#08306b', weight: 1, dashArray: '3 4', fill: false, interactive: false}).addTo(wpL); });
+    if (o.ks !== o.k) L.circleMarker(wpLL(o.ks), {radius: 3, color: '#08306b', fillColor: '#08306b', fillOpacity: 1, interactive: false}).addTo(wpL);
+    var nc = WP.nc, r0 = 1e9, r1 = -1, c0 = 1e9, c1 = -1;
+    o.up.forEach(function(k) { var r = Math.floor(k / nc), c = k - r * nc; if (r < r0) r0 = r; if (r > r1) r1 = r; if (c < c0) c0 = c; if (c > c1) c1 = c; });
+    var w = c1 - c0 + 1, h2 = r1 - r0 + 1, mk = new Uint8Array(w * h2);
+    o.up.forEach(function(k) { var r = Math.floor(k / nc), c = k - r * nc; mk[(r - r0) * w + c - c0] = 1; });
+    var cs = [[c0, r0], [c1 + 1, r0], [c0, r1 + 1], [c1 + 1, r1 + 1]].map(function(z) { return TM.inv(WP.x0 + z[0] * WP.res, WP.y1 - z[1] * WP.res); });
+    var lo0 = Math.min.apply(null, cs.map(function(z) { return z[0]; })), lo1 = Math.max.apply(null, cs.map(function(z) { return z[0]; }));
+    var la0 = Math.min.apply(null, cs.map(function(z) { return z[1]; })), la1 = Math.max.apply(null, cs.map(function(z) { return z[1]; }));
+    var sc = Math.min(4, 900 / Math.max(w, h2)), W2 = Math.max(8, Math.round(w * sc)), H2 = Math.max(8, Math.round(h2 * sc));
+    var cv = document.createElement('canvas'); cv.width = W2; cv.height = H2;
+    var cx = cv.getContext('2d'), im = cx.createImageData(W2, H2), d = im.data;
+    var my = function(la) { return Math.log(Math.tan(Math.PI / 4 + la * Math.PI / 360)); }, y0 = my(la1), y1 = my(la0);
+    for (var j = 0; j < H2; j++) {
+      var la = (2 * Math.atan(Math.exp(y0 + (y1 - y0) * (j + 0.5) / H2)) - Math.PI / 2) * 180 / Math.PI;
+      for (var i = 0; i < W2; i++) {
+        var e = TM.fwd(lo0 + (lo1 - lo0) * (i + 0.5) / W2, la), c = Math.floor((e[0] - WP.x0) / WP.res) - c0, r = Math.floor((WP.y1 - e[1]) / WP.res) - r0;
+        if (c < 0 || r < 0 || c >= w || r >= h2 || !mk[r * w + c]) continue;
+        var q = (j * W2 + i) * 4; d[q] = 8; d[q + 1] = 81; d[q + 2] = 156; d[q + 3] = 150;
+      }
+    }
+    cx.putImageData(im, 0, 0);
+    L.imageOverlay(cv.toDataURL(), [[la0, lo0], [la1, lo1]], {interactive: false}).addTo(wpL);
+  };
+  var wpCsv = function() {
+    var h = ['point', 'name', 'lat', 'lon', 'snapped', 'upslope_limit_m'];
+    ['r250', 'r500', 'r1000', 'upslope'].forEach(function(z) { ['area_km2', 'mapped', 'alien', 'invasive', 'plantation', 'riparian_alien', 'alien_rip_inv', 'alien_rip_clr', 'alien_all_clr'].forEach(function(v) { h.push(z + '_' + v); }); });
+    h = h.concat(SCN.map(function(s) { return 'risk_' + s; }), SCN.map(function(s) { return 'v_' + s; }), ['period', 'hotspot_stability', 'rz_pawhc_mm', 'rainfall_dependent_water_share']);
+    var rows = wpts.map(function(p, i) {
+      var o = wpEval(p), f = function(x) { return x == null || !isFinite(x) ? '' : +x.toFixed(4); }, v = [i + 1, '"' + String(p.name).replace(/"/g, '""') + '"', p.lat.toFixed(5), p.lon.toFixed(5), wpOpt.snap, isFinite(wpOpt.d) ? wpOpt.d : 'all'];
+      if (!o) return v.join(',');
+      o.rows.forEach(function(r) { var s = r.s || {}; v.push(f(r.n / 100)); ['mapped', 'alien', 'inv', 'plant', 'rip', 'rip_inv', 'rip_clr', 'all_clr'].forEach(function(z) { v.push(f(s[z])); }); });
+      var c = o.cell || {r: {}, v: {}};
+      SCN.forEach(function(s) { v.push(f(c.r[s])); }); SCN.forEach(function(s) { v.push(f(c.v[s])); });
+      v.push(c.p || '', f(c.stab), f(c.pawhc), f(c.rdw));
+      return v.join(',');
+    });
+    return h.join(',') + '\n' + rows.join('\n') + '\n';
+  };
+  var wc = L.control({position: 'topleft'});
+  wc.onAdd = function() {
+    var d = L.DomUtil.create('div', 'cra-q cra-wp');
+    d.style.display = 'none';
+    L.DomEvent.disableClickPropagation(d);
+    L.DomEvent.disableScrollPropagation(d);
+    return d;
+  };
+  var wd = null;
+  var wpRender = function(o) {
+    var s = '<div class="cra-hd"><span>Water point check</span><button type="button" class="cra-tg cra-wx" title="Close">&times;</button></div><div class="qb">' +
+      '<div class="m">Click the map to add a spring, borehole or intake you know (or import a CSV with columns name, lat, lon). Nothing is stored or sent.</div>' +
+      '<div class="cra-row"><label>Upslope <select class="cra-wpd">' + [[1000, '1 km'], [2000, '2 km'], [5000, '5 km'], [10000, '10 km'], [Infinity, 'all']].map(function(z) {
+        return opt(String(z[0]), z[1], z[0] === wpOpt.d); }).join('') + '</select></label> ' +
+      '<label title="Move the point to the cell with the largest flow within 200 m (use for river intakes)"><input type="checkbox" class="cra-wps"' + (wpOpt.snap ? ' checked' : '') + '> Snap to stream</label></div>';
+    if (wpts.length) s += '<table class="wpl">' + wpts.map(function(p, i) {
+      return '<tr class="' + (i === wpSel ? 'sel' : '') + '" data-i="' + i + '"><td>' + (i + 1) + '.</td><td><input class="wpn" value="' + esc(p.name) + '"></td><td class="n">' +
+        p.lat.toFixed(4) + ', ' + p.lon.toFixed(4) + '</td><td><button type="button" class="wpdel" title="Remove">&times;</button></td></tr>'; }).join('') + '</table>';
+    s += '<div class="cra-row"><button type="button" class="wpimp">Import CSV</button><button type="button" class="wpexp"' + (wpts.length ? '' : ' disabled') +
+      '>Export CSV</button><button type="button" class="wpclr"' + (wpts.length ? '' : ' disabled') + '>Clear</button><input type="file" class="wpf" accept=".csv,text/csv" style="display:none"></div>';
+    if (o === undefined && wpSel >= 0) s += '<div class="m">Loading the 100 m data&hellip;</div>';
+    else if (o === null) s += '<div class="m">This point is outside the 100 m grid.</div>';
+    else if (o) {
+      var c = o.cell;
+      s += '<div class="cra-h">Alien trees (share of mapped area)</div><table><tr><th></th><th>Alien</th><th>Invasive</th><th>Plantation</th><th>Riparian</th><th>ha</th></tr>' +
+        o.rows.map(function(r) { var z = r.s; return '<tr><td>' + r.lab + (r.lab === 'Upslope' ? ' (' + fmt(r.n / 100) + ' km&sup2;)' : '') + '</td>' +
+          (z ? '<td class="n">' + pct(z.alien) + '</td><td class="n">' + pct(z.inv) + '</td><td class="n">' + pct(z.plant) + '</td><td class="n">' + pct(z.rip) + '</td><td class="n">' + fmt(z.ha) + '</td>'
+             : '<td colspan="5" class="m">not mapped</td>') + '</tr>'; }).join('') + '</table>' +
+        '<div class="cra-h">Alien share under the invasives scenarios</div><table><tr><th></th>' + SCN.map(function(sc) { return '<th>' + esc(cfg.scnlabs[sc]) + '</th>'; }).join('') + '</tr>' +
+        o.rows.map(function(r) { return '<tr><td>' + r.lab + '</td>' + SCN.map(function(sc) { return '<td class="n">' + (r.s ? pct(r.s[sc]) : '&ndash;') + '</td>'; }).join('') + '</tr>'; }).join('') + '</table>' +
+        (c ? '<div class="cra-h">1 km cell (' + esc(cfg.plabs[c.p] || c.p) + ')</div><table><tr><th></th>' + SCN.map(function(sc) { return '<th>' + esc(cfg.scnlabs[sc]) + '</th>'; }).join('') + '</tr>' +
+          '<tr><td>Climate risk</td>' + SCN.map(function(sc) { return '<td class="n">' + sfmt(c.r[sc]) + '</td>'; }).join('') + '</tr>' +
+          '<tr><td>Vulnerability</td>' + SCN.map(function(sc) { return '<td class="n">' + sfmt(c.v[sc]) + '</td>'; }).join('') + '</tr></table><table>' +
+          (c.stab != null ? '<tr><td>Hotspot stability (weights)</td><td class="n">' + Math.round(c.stab * Q.stab.n) + ' of ' + Q.stab.n + '</td></tr>' : '') +
+          (c.pawhc != null ? '<tr><td>Root-zone water holding capacity</td><td class="n">' + fmt(c.pawhc) + ' mm</td></tr>' : '') +
+          (c.rdw != null ? '<tr><td title="Census 2022, one value per police district">Households on rainfall-dependent water (district)</td><td class="n">' + pct(c.rdw) + '</td></tr>' : '') +
+          '</table>' : '') +
+        '<div class="m">Upslope = 100 m cells that drain to the ' + (o.ks !== o.k ? 'snapped ' : '') + 'point within ' + (isFinite(wpOpt.d) ? fmt(wpOpt.d / 1000) + ' km' : 'the whole area') +
+        ' along the flow path (' + fmt(o.acc / 100) + ' km&sup2; drain to it in all), shown in blue. D8 flow from the Copernicus 30 m surface model at 100 m: canopy and flat valley floors make small catchments uncertain. ' +
+        'Alien cover from MapWAPS (Sentinel-2, May 2023); plantation = pine and gum on SANLC planted forest; riparian = within 100 m of an NFEPA river. ' +
+        'Reports alien cover, not water lost.</div>' +
+        '<div class="m">DEM: &copy; DLR e.V. 2010&ndash;2014 and &copy; Airbus Defence and Space GmbH 2014&ndash;2018, provided under COPERNICUS by the European Union and ESA; all rights reserved.</div>';
+    }
+    s += '</div>';
+    wd.innerHTML = s;
+    wd.style.display = '';
+    wd.querySelector('.cra-wx').addEventListener('click', function() { wpMode(false); });
+    wd.querySelector('.cra-wpd').addEventListener('change', function() { wpOpt.d = +this.value; wpShow(wpSel); });
+    wd.querySelector('.cra-wps').addEventListener('change', function() { wpOpt.snap = this.checked; wpShow(wpSel); });
+    Array.prototype.forEach.call(wd.querySelectorAll('.wpl tr'), function(tr) {
+      var i = +tr.dataset.i;
+      tr.addEventListener('click', function(ev) { if (ev.target.tagName !== 'INPUT' && ev.target.tagName !== 'BUTTON') wpShow(i); });
+      tr.querySelector('.wpn').addEventListener('change', function() { wpts[i].name = this.value; wpPaint(null); });
+      tr.querySelector('.wpdel').addEventListener('click', function() { wpts.splice(i, 1); wpShow(Math.min(wpSel, wpts.length - 1)); });
+    });
+    var fi = wd.querySelector('.wpf');
+    wd.querySelector('.wpimp').addEventListener('click', function() { fi.click(); });
+    fi.addEventListener('change', function() {
+      var f = this.files[0];
+      if (!f) return;
+      f.text().then(function(t) {
+        var ls = t.split(/\r?\n/).filter(function(x) { return x.trim(); }), hd = ls[0].toLowerCase().split(',').map(function(x) { return x.trim().replace(/"/g, ''); });
+        var ih = hd.indexOf('lat') >= 0 || hd.indexOf('latitude') >= 0, iN = Math.max(hd.indexOf('name'), 0);
+        var iA = ih ? Math.max(hd.indexOf('lat'), hd.indexOf('latitude')) : 1, iO = ih ? Math.max(hd.indexOf('lon'), hd.indexOf('lng'), hd.indexOf('longitude')) : 2;
+        (ih ? ls.slice(1) : ls).forEach(function(x) {
+          var v = x.split(',').map(function(z) { return z.trim().replace(/^"|"$/g, ''); }), la = +v[iA], lo = +v[iO];
+          if (isFinite(la) && isFinite(lo) && Math.abs(la) <= 90 && Math.abs(lo) <= 180) wpts.push({name: v[iN] || 'Point ' + (wpts.length + 1), lat: la, lon: lo});
+        });
+        wpShow(wpts.length - 1);
+      });
+    });
+    wd.querySelector('.wpexp').addEventListener('click', function() {
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([wpCsv()], {type: 'text/csv'}));
+      a.download = 'cra_water_points.csv';
+      document.body.appendChild(a); a.click(); a.remove();
+    });
+    wd.querySelector('.wpclr').addEventListener('click', function() { wpts = []; wpShow(-1); });
+  };
+  var wpShow = function(i) {
+    wpSel = i;
+    if (i < 0 || !wpts[i]) { wpSel = -1; wpPaint(null); wpRender(false); return; }
+    wpRender(undefined);
+    wpLoad().then(function() { var o = wpEval(wpts[i]); wpPaint(o); wpRender(o); });
+  };
+  var wpMode = function(on) {
+    wpOn = on;
+    wd.style.display = on ? '' : 'none';
+    wbtnEl.className = 'cra-qbtn' + (on ? ' on' : '');
+    wbtnEl.style.color = on ? '#fff' : '#333';
+    if (on && qmode) { qmode = false; qbtnEl.className = 'cra-qbtn'; qbtnEl.style.color = '#333'; }
+    if (on) { qd.style.display = 'none'; wpShow(wpSel); } else wpL.clearLayers();
+    map.getContainer().classList.toggle('cra-qmode', on || qmode);
+  };
+  var qbtnEl = qbtn.getContainer(), wbtnEl = null;
+  if (WP && window.DecompressionStream) {
+    var wbtn = L.control({position: 'topleft'});
+    wbtn.onAdd = function() {
+      var b = L.DomUtil.create('button', 'cra-qbtn');
+      b.type = 'button'; b.title = 'Water point check: alien trees around and upslope of a spring, borehole or intake';
+      b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3c3 4.5 6 7.6 6 11a6 6 0 0 1-12 0c0-3.4 3-6.5 6-11z"/></svg>';
+      b.style.color = '#333';
+      L.DomEvent.disableClickPropagation(b);
+      L.DomEvent.on(b, 'click', function() { wpMode(!wpOn); });
+      return b;
+    };
+    wbtn.addTo(map);
+    wbtnEl = wbtn.getContainer();
+    wc.addTo(map);
+    wd = wc.getContainer();
+    L.DomEvent.on(qbtnEl, 'click', function() { if (qmode && wpOn) wpMode(false); });
+    map.on('click', function(ev) {
+      if (!wpOn) return;
+      wpts.push({name: 'Point ' + (wpts.length + 1), lat: ev.latlng.lat, lon: ev.latlng.lng});
+      wpShow(wpts.length - 1);
+    });
+  }
+
   // ---- events ----
   each('input[name=cra-ind]', function(e) { e.addEventListener('change', function() {
     st.id = this.value; st.kind = /^cmp:/.test(st.id) ? 'cmp' : 'ind'; draw();
@@ -1759,7 +2095,9 @@ function(el, x, cfg) {
     return new Promise(function(res) { var t0 = performance.now(); wlayer(m, function(o) { res({ms: performance.now() - t0, worker: !!WK, inner: o.ms}); }); });
   };
   window.CRA = {st: st, compute: compute, cell: cell, AE: AE, draw: draw, period: period, EN: EN, W: W,
-                RW: RW, dump: dump, wtime: wtime};
+                RW: RW, dump: dump, wtime: wtime,
+                wp: WP ? {load: wpLoad, ev: function(la, lo) { return wpEval({lat: la, lon: lo}); }, tm: TM, K: wpK,
+                           up: upslope, acc: function() { return accum(); }, opt: wpOpt, disc: disc, sum: wsum} : null};
   base(A(cfg.bases)[0]);
   draw();
 }

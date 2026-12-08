@@ -48,19 +48,23 @@ On the map, an **Invasives scenario** selector switches the scenario, **Differen
 
 Indicators that have alternatives (for example grazing capacity instead of stocking pressure, riparian alien trees instead of all alien trees, or all rural households instead of agricultural households) show a drop-down in the Weights panel; the composite layers then use the selected indicator. Alternatives are listed in the register column `alt_of` and built in stage 30; the R composites (stages 40–50) use the primary indicators. In the indicator catalogue, risk direction is shown as **+** (higher values mean higher risk) or **−** (higher values mean lower risk).
 
+### Water point check
+
+The drop button on the map opens the **water point check**: click a spring, borehole or river intake you know (or import a CSV with name, lat, lon) and the map reports the alien tree cover around it (250 m, 500 m, 1 km) and in the area that drains to it, split into invasive, plantation and riparian aliens, the alien share under each invasives scenario, and the risk and vulnerability of its 1 km cell per scenario. The upslope area is traced in the browser on a 100 m D8 flow grid from the Copernicus GLO-30 DEM (`114`, `214`), optionally within a flow-path distance and snapped to the largest flow within 200 m. Points stay in the browser (nothing is stored or sent) and can be exported as CSV. The check reports alien cover, not the water lost.
+
 ## Repository structure
 
 ```
 _targets.R                  pipeline definition ({targets})
 R/
   00_setup/                 project folders
-  10_download/              raw data downloads (101-113)
-  20_prepare/               source-specific preparation (201-213)
+  10_download/              raw data downloads (101-114)
+  20_prepare/               source-specific preparation (201-214)
   30_indicators/            indicator_register.csv (one row per indicator), block_weights.csv
   40_components/            component scores (functions/composite_functions.R)
   50_risk/                  risk scores (functions/composite_functions.R)
   60_validation/            601: sensitivity of risk to weights, alternatives and thresholds
-  70_visualisation/         701: interactive Leaflet map; 702: map engine check
+  70_visualisation/         701: interactive Leaflet map; 702, 703: checks of the map against R
   80_export/                exports
   functions/                shared functions loaded by tar_source()
 docs/                       GitHub Pages site: map (index.html) and

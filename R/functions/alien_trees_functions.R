@@ -39,6 +39,10 @@
 #                           rip_inv  riparian convertible pixels become alien
 #                           rip_clr  riparian aliens cleared (plantations kept)
 #                           all_clr  all aliens cleared (plantations kept)
+#                         out_counts: the 100 m counts (INT1U, 10 m pixels
+#                         per 100 m cell: mapped, alien, alien_plant,
+#                         alien_riparian, rip_plant, rip_conv) for the map's
+#                         water point check
 # ============================================================================
 
 
@@ -128,7 +132,7 @@ prepare_alien_trees <- function(mapwaps_tif, lookup, template,
                                 out_cover, out_taxa, out_coverage,
                                 sanlc_file = NULL, out_invasive = NULL,
                                 rivers = NULL, out_riparian = NULL,
-                                scns = NULL,
+                                scns = NULL, out_counts = NULL,
                                 plantation_classes = SANLC_PLANTATION_CLASSES,
                                 convertible = MAPWAPS_CONVERTIBLE,
                                 riparian_m = 100, min_cov = 0.5, fact = 10) {
@@ -193,6 +197,12 @@ prepare_alien_trees <- function(mapwaps_tif, lookup, template,
     names(sc) <- paste0("scn_", names(sc))
     cnt <- c(cnt, terra::rast(sc))
   }
+  if (!is.null(out_counts)) {
+    k <- intersect(c("mapped", "alien", "alien_plant", "alien_riparian", "rip_plant", "rip_conv"), names(cnt))
+    dir.create(dirname(out_counts), recursive = TRUE, showWarnings = FALSE)
+    terra::writeRaster(cnt[[k]], out_counts, overwrite = TRUE, datatype = "INT1U", NAflag = 255,
+                       gdal = c("COMPRESS=DEFLATE", "TILED=YES"))
+  }
   km  <- terra::project(cnt, tmpl, method = "average")
   km  <- terra::mask(km, tmpl)
 
@@ -231,5 +241,6 @@ prepare_alien_trees <- function(mapwaps_tif, lookup, template,
     names(x) <- paste0(l, "_", s)
     out <- c(out, stats::setNames(wr(x, sfx_f(lyr[[l]], s)), paste0(l, "_", s)))
   }
-  c(out, taxa = wr(taxa, out_taxa), coverage = wr(cov, out_coverage))
+  c(out, taxa = wr(taxa, out_taxa), coverage = wr(cov, out_coverage),
+    if (!is.null(out_counts)) c(counts = out_counts))
 }

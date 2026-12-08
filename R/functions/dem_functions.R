@@ -21,10 +21,17 @@
 # ============================================================================
 
 
+# same geometry as terra::aggregate(ref, fact): origin at xmin/ymax, partial
+# cells at the right and bottom edges
 flow_grid <- function(ref_tif, fact = 10, buffer = 2000) {
   r <- terra::rast(ref_tif)
-  g <- terra::rast(terra::ext(r), resolution = terra::res(r) * fact, crs = terra::crs(r))
-  terra::extend(g, ceiling(buffer / terra::res(g)[1]))
+  e <- as.vector(terra::ext(r))
+  d <- terra::res(r) * fact
+  nc <- ceiling(terra::ncol(r) / fact)
+  nr <- ceiling(terra::nrow(r) / fact)
+  g <- terra::rast(xmin = e[[1]], xmax = e[[1]] + nc * d[1], ymin = e[[4]] - nr * d[2], ymax = e[[4]],
+                   ncols = nc, nrows = nr, crs = terra::crs(r))
+  terra::extend(g, ceiling(buffer / d[1]))
 }
 
 

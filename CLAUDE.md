@@ -20,13 +20,13 @@ Rscript -e "targets::tar_visnetwork()"          # interactive; ask the user to r
 | Stage | Folder | What it does |
 |---|---|---|
 | 00 | `00_setup/` | `000_create_directories.R` creates the folder tree |
-| 10 | `10_download/` | 101–113 raw data downloads, run by hand (101b–d check/repair NEX downloads) |
-| 20 | `20_prepare/` | 201–213, **source-specific**: read, crop, reproject, derive one physical variable in real units on the source's own grid |
+| 10 | `10_download/` | 101–114 raw data downloads, run by hand (101b–d check/repair NEX downloads) |
+| 20 | `20_prepare/` | 201–214, **source-specific**: read, crop, reproject, derive one physical variable in real units on the source's own grid |
 | 30 | `30_indicators/` + `functions/indicator_functions.R` | **generic**: resample to the template grid, normalise to 0–1 (1 = worse), per-GCM scores for NEX indicators |
 | 40 | `functions/composite_functions.R` `make_components()` | component index = weighted mean of block indices, block = weighted mean of indicator scores (`block_weights.csv`); `indicator_influence()` writes `outputs/tables/indicator_influence.csv` |
 | 50 | same file, `make_risk()` | risk per GCM, then ensemble median / P10 / P90 / share of GCMs "high" |
 | 60 | `60_validation/` | `601_sensitivity_weights.R` (target `sensitivity_weights`, about 2 min): risk under block shares 0.3–0.7, each alternative, rescaled blocks and thresholds, computed in memory from the stage-30 scores (checked against the pipeline); writes `outputs/tables/sensitivity_weights.csv` and `outputs/maps/sensitivity_top20_frequency.tif/.png`, shown on the map as "Hotspot stability (weights)" |
-| 70 | `70_visualisation/701_visualisation_leaflet_map.R` | single-file Leaflet map (data embedded as JSON/base64); composite indices are computed in the browser (Web Worker engine reproducing stages 40–50, with weights, alternatives and invasives scenarios); `702_check_visualisation_map_engine.R` checks the engine against R in headless Chrome (chromote) |
+| 70 | `70_visualisation/701_visualisation_leaflet_map.R` | single-file Leaflet map (data embedded as JSON/base64); composite indices are computed in the browser (Web Worker engine reproducing stages 40–50, with weights, alternatives and invasives scenarios); `702_check_visualisation_map_engine.R` checks the engine against R in headless Chrome (chromote); the water point check (100 m D8 flow from 214 and MapWAPS 100 m counts from 209, embedded zlib-compressed and decoded with DecompressionStream) is checked by `703_check_visualisation_water_points.R` |
 | 80 | `functions/export_functions.R` | `export_pages()` and `export_catalogue()` write `docs/` |
 
 Shared code is in `R/functions/*_functions.R` (loaded by `tar_source("R/functions")`). Stage scripts are thin and call those functions; newer indicators are function targets in `_targets.R`, older ones are scripts run through `run_script(script, outputs, ...)`, which sources the script in a fresh environment and checks the declared outputs exist (extra `...` arguments exist only to track dependencies).
@@ -57,6 +57,7 @@ Shared code is in `R/functions/*_functions.R` (loaded by `tar_source("R/function
 | 211 | exposure (people) | agricultural_households (DWS households x 203 share) | settlement_households (all rural households) |
 | 212 | nbs (overlay, not in the composite) | swsa, swsa_surface, swsa_ground, swsa_alien_pressure, swsa_oldfields_pressure | |
 | 213 | vulnerability (land) | rz_pawhc (AfSIS-GYGA root-zone PAWHC, 113 download) | |
+| 214 | nbs (map tool, not an indicator) | dem_flow: Copernicus GLO-30 DEM (114 download) -> 100 m D8 pointer aligned with the MapWAPS 100 m counts (`flow_grid()` = aggregate geometry + 2 km), for the water point check | |
 
 Do not combine two layers of the same concept (the register notes mark these "do not use both"). Register column `alt_of` names the active indicator an alternative replaces. Alternatives are built in stage 30 and selectable in the map's Weights panel; stages 40–50 use the active rows unless `make_components(w = ...)` switches alternatives on (`w` also takes block keys `b.<component>.<block>`). Invasives scenarios (`ALIEN_SCN`, `{scn}` in `src`) apply to alien_tree_cover, alien_invasive_only and alien_riparian. The 8 Dec 2026 restructure (blocks, cropland and livestock in E, agricultural households, SWSA as overlay) is explained in `../notes/indicator-redundancy.md`.
 

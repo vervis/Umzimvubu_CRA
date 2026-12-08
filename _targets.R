@@ -331,7 +331,8 @@ list(
       out_riparian = file.path(VUL, "alien_trees/alien_riparian_MapWAPS2023_1km.tif"),
       out_taxa     = file.path(VUL, "alien_trees/alien_taxa_share_MapWAPS2023_1km.tif"),
       out_coverage = file.path(VUL, "alien_trees/mapwaps_coverage_1km.tif"),
-      scns         = ALIEN_SCN
+      scns         = ALIEN_SCN,
+      out_counts   = file.path(VUL, "alien_trees/alien_counts_100m.tif")
     ),
     format = "file"
   ),
@@ -501,7 +502,8 @@ list(
     indicator_map,
     run_script(script_701, "outputs/maps/umzimvubu_cra_indicators_leaflet.html",
                indicator_files, indicator_register_csv, block_weights_csv, framework_xlsx,
-               catchment_shp, district_shp, hazards_nex, components, risk, sensitivity_weights),
+               catchment_shp, district_shp, hazards_nex, components, risk, sensitivity_weights,
+               alien_trees, dem_flow),
     format = "file"
   ),
 
