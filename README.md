@@ -59,7 +59,7 @@ R/
   30_indicators/            indicator_register.csv (one row per indicator), block_weights.csv
   40_components/            component scores (functions/composite_functions.R)
   50_risk/                  risk scores (functions/composite_functions.R)
-  60_validation/            validation (in development)
+  60_validation/            601: sensitivity of risk to weights, alternatives and thresholds
   70_visualisation/         701: interactive Leaflet map; 702: map engine check
   80_export/                exports
   functions/                shared functions loaded by tar_source()
