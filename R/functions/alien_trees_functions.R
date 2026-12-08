@@ -43,6 +43,9 @@
 #                         per 100 m cell: mapped, alien, alien_plant,
 #                         alien_riparian, rip_plant, rip_conv) for the map's
 #                         water point check
+#   prepare_alien_upstream() alien share of the area draining to each 1 km
+#                         cell (100 m counts accumulated along the 214 D8
+#                         flow grid; base and scenarios)
 # ============================================================================
 
 
@@ -243,4 +246,54 @@ prepare_alien_trees <- function(mapwaps_tif, lookup, template,
   }
   c(out, taxa = wr(taxa, out_taxa), coverage = wr(cov, out_coverage),
     if (!is.null(out_counts)) c(counts = out_counts))
+}
+
+
+# ----------------------------------------------------------------------------
+# prepare_alien_upstream(): alien share of the area draining to each 1 km cell
+# ----------------------------------------------------------------------------
+# The water pathway of 209: aliens reduce runoff and recharge for the users
+# downstream. The 100 m counts of prepare_alien_trees(out_counts) are
+# accumulated along the D8 flow grid of 214 (WhiteboxTools codes recoded to
+# terra's), so each 100 m cell holds the counts of everything upstream of it
+# including itself. Each 1 km template cell takes the 100 m cell with the
+# largest flow accumulation inside it (the main stream through the cell):
+# share = upstream alien pixels / upstream mapped pixels. Scenarios use the
+# same linear combinations of counts as prepare_alien_trees(). Writes
+# out (base) and out_<scn>, plus out_area (upstream area of that 100 m
+# cell, km2).
+
+prepare_alien_upstream <- function(counts_tif, pointer_tif, template, out, out_area, scns = NULL) {
+  p  <- terra::rast(pointer_tif)
+  ld <- terra::subst(p, c(1, 2, 4, 8, 16, 32, 64, 128), c(128, 1, 2, 4, 8, 16, 32, 64))
+  cn <- terra::extend(terra::rast(counts_tif), p)
+  if (!terra::compareGeom(cn, p, stopOnError = FALSE)) stop("Counts and flow grid differ: rebuild alien_trees and dem_flow.")
+  cn <- terra::subst(cn, NA, 0)
+  acc <- terra::flowAccumulation(ld)
+  up  <- terra::rast(lapply(names(cn), function(n) terra::flowAccumulation(ld, cn[[n]])))
+  names(up) <- names(cn)
+  tm <- terra::rast(template)
+  xy <- terra::project(terra::xyFromCell(p, seq_len(terra::ncell(p))), from = terra::crs(p), to = terra::crs(tm))
+  k1 <- terra::cellFromXY(tm, xy)
+  av <- terra::values(acc, mat = FALSE)
+  ok <- which(!is.na(k1) & !is.na(av))
+  ok <- ok[!is.na(terra::values(tm, mat = FALSE)[k1[ok]])]
+  i  <- ok[order(k1[ok], -av[ok])]
+  i  <- i[!duplicated(k1[i])]
+  U  <- terra::values(up, mat = TRUE)[i, , drop = FALSE]
+  sh <- list(base = U[, "alien"], rip_inv = U[, "alien"] + U[, "rip_conv"],
+             rip_clr = U[, "alien"] - U[, "alien_riparian"] + U[, "rip_plant"], all_clr = U[, "alien_plant"])
+  gdal <- c("COMPRESS=DEFLATE", "TILED=YES")
+  wr <- function(v, f, nm) {
+    r <- terra::rast(tm); terra::values(r) <- NA; r[k1[i]] <- v; names(r) <- nm
+    dir.create(dirname(f), recursive = TRUE, showWarnings = FALSE)
+    terra::writeRaster(r, f, overwrite = TRUE, datatype = "FLT4S", gdal = gdal)
+    f
+  }
+  fs <- character()
+  for (s in c("base", setdiff(scns, "base"))) {
+    f <- if (s == "base") out else sub("[.]tif$", paste0("_", s, ".tif"), out)
+    fs[[s]] <- wr(ifelse(U[, "mapped"] > 0, sh[[s]] / U[, "mapped"], NA), f, "alien_upstream")
+  }
+  c(fs, area = wr(av[i] * prod(terra::res(p)) / 1e6, out_area, "upstream_area_km2"))
 }

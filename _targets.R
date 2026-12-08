@@ -337,6 +337,21 @@ list(
     format = "file"
   ),
 
+  # 209 Upstream alien trees: alien share of the area draining to each cell
+  # (100 m counts accumulated along the 214 flow grid), base and scenarios
+  tar_target(
+    alien_upstream,
+    prepare_alien_upstream(
+      counts_tif  = alien_trees[grepl("alien_counts_100m[.]tif$", alien_trees)],
+      pointer_tif = dem_flow[grepl("d8_pointer", dem_flow)],
+      template    = template_grid,
+      out         = file.path(VUL, "alien_trees/alien_upstream_share_1km.tif"),
+      out_area    = file.path(VUL, "alien_trees/upstream_area_km2_1km.tif"),
+      scns        = ALIEN_SCN
+    ),
+    format = "file"
+  ),
+
   # 210 Lower-income areas (Census 2011 income by SAL)
   tar_target(
     low_income_2011,

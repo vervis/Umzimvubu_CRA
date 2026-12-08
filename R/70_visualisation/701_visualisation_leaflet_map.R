@@ -93,9 +93,10 @@ ssp_lab <- c(ssp126 = "SSP1-2.6", ssp245 = "SSP2-4.5", ssp370 = "SSP3-7.0",
              ssp585 = "SSP5-8.5")
 scn_lab <- c(base = "Base (MapWAPS 2023)", rip_inv = "Riparian invaded",
              rip_clr = "Riparian cleared", all_clr = "All aliens cleared")
-scn_note <- paste("Invasives scenarios act",
-                  "only through the alien-tree vulnerability indicator; there is no",
-                  "hydrological feedback.")
+scn_note <- paste("Invasives scenarios act through the two alien-tree vulnerability",
+                  "indicators: cover in the cell and cover in the area draining to it",
+                  "(so clearing upstream also counts downstream). Cover-based, not a",
+                  "water balance.")
 dir.create(dirname(out_html), recursive = TRUE, showWarnings = FALSE)
 
 rd <- function(f) st_transform(st_zm(st_make_valid(st_read(f, quiet = TRUE))), 4326)

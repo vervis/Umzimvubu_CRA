@@ -52,14 +52,14 @@ Shared code is in `R/functions/*_functions.R` (loaded by `tar_source("R/function
 | 206 | exposure (assets) / vulnerability (land) | livestock_density (E), stocking_pressure (V) | |
 | 207 | vulnerability (land) | old_fields | |
 | 208 | vulnerability (land) | | biomass_gpp (alt of stocking_pressure) |
-| 209 | vulnerability (land) | alien_tree_cover | alien_riparian; off: alien_invasive_only (rho 0.99) |
+| 209 | vulnerability (land) | alien_tree_cover, alien_upstream (share of the area draining to the cell: 100 m counts accumulated on the 214 flow grid, main stream per 1 km cell) | alien_riparian; off: alien_invasive_only (rho 0.99) |
 | 210 | vulnerability (household) | low_income_share_2011 | off: financial_capacity (Meta RWI: CC BY-NC, ~50% coverage) |
 | 211 | exposure (people) | agricultural_households (DWS households x 203 share) | settlement_households (all rural households) |
 | 212 | nbs (overlay, not in the composite) | swsa, swsa_surface, swsa_ground, swsa_alien_pressure, swsa_oldfields_pressure | |
 | 213 | vulnerability (land) | rz_pawhc (AfSIS-GYGA root-zone PAWHC, 113 download) | |
 | 214 | nbs (map tool, not an indicator) | dem_flow: Copernicus GLO-30 DEM (114 download) -> 100 m D8 pointer aligned with the MapWAPS 100 m counts (`flow_grid()` = aggregate geometry + 2 km), for the water point check | |
 
-Do not combine two layers of the same concept (the register notes mark these "do not use both"). Register column `alt_of` names the active indicator an alternative replaces. Alternatives are built in stage 30 and selectable in the map's Weights panel; stages 40–50 use the active rows unless `make_components(w = ...)` switches alternatives on (`w` also takes block keys `b.<component>.<block>`). Invasives scenarios (`ALIEN_SCN`, `{scn}` in `src`) apply to alien_tree_cover, alien_invasive_only and alien_riparian. The 8 Dec 2026 restructure (blocks, cropland and livestock in E, agricultural households, SWSA as overlay) is explained in `../notes/indicator-redundancy.md`.
+Do not combine two layers of the same concept (the register notes mark these "do not use both"). Register column `alt_of` names the active indicator an alternative replaces. Alternatives are built in stage 30 and selectable in the map's Weights panel; stages 40–50 use the active rows unless `make_components(w = ...)` switches alternatives on (`w` also takes block keys `b.<component>.<block>`). Invasives scenarios (`ALIEN_SCN`, `{scn}` in `src`) apply to alien_tree_cover, alien_upstream, alien_invasive_only and alien_riparian. The 8 Dec 2026 restructure (blocks, cropland and livestock in E, agricultural households, SWSA as overlay) is explained in `../notes/indicator-redundancy.md`.
 
 ## Adding or changing an indicator
 1. Download script in `10_download/` if needed (small provenance files go in `manifests/`, `*_manifest.csv`, `*_lookup.csv`, `*.url`).
