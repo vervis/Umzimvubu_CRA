@@ -81,13 +81,17 @@ docs/                       GitHub Pages site: map (index.html) and
 
 ## Reproducing the analysis
 
-The pipeline uses [{targets}](https://docs.ropensci.org/targets/) and [{renv}](https://rstudio.github.io/renv/).
+The pipeline uses [{targets}](https://docs.ropensci.org/targets/). Package versions are recorded with [{renv}](https://rstudio.github.io/renv/) in `renv.lock` (R 4.4.0, 129 packages from CRAN and one from GitHub). To install them in a project library:
 
 ```r
-renv::restore()
+install.packages("renv")
+renv::activate()   # sets up the project library (renv/library, not in git)
+renv::restore()    # installs the versions in renv.lock
 targets::tar_visnetwork()
 targets::tar_make()
 ```
+
+Some stages need tools outside R: WhiteboxTools for the flow grid (214; `whitebox::install_whitebox()`) and Google Chrome or Chromium for the map checks (702, 703).
 
 The data (about 2 GB of rasters, NetCDF and shapefiles) are **not** in this repository. Only small provenance files are tracked: manifests, lookups and `.url` files. Run the scripts in `R/10_download/` to fetch the open datasets. Some inputs are not openly downloadable:
 

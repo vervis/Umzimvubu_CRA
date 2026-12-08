@@ -13,7 +13,7 @@ Rscript -e "targets::tar_read(roi)"
 Rscript -e "targets::tar_visnetwork()"          # interactive; ask the user to run it
 ```
 - Downloads are not re-run by the pipeline: `RUN_DOWNLOADS <- FALSE` in `_targets.R` makes the raw files tracked file targets. Run the `R/10_download/` scripts by hand.
-- `renv` is described in the README, but there is no `renv.lock` or `renv/` folder here yet (open item in `../notes/STATUS.md`). Do not run `renv::init()` without asking.
+- `renv.lock` (8 Dec 2026) records the package versions of the user's working library; renv is **not activated** here (no `.Rprofile` or `renv/`), so the pipeline runs on the user library, and the repo does not keep a project library in Dropbox. After installing or updating packages, refresh the lockfile with `Rscript -e "renv::snapshot(project = '.', library = .libPaths(), type = 'implicit', prompt = FALSE, force = TRUE)"`. Do not run `renv::init()` or `renv::activate()` without asking.
 - `tar_make()` of everything is slow. The 29 Oct 2026 run took about 14 min for 201 (hazards), about 13 min for alien trees, about 3.5 min for components and about 1.5 min for risk. Build single targets while developing.
 
 ## Pipeline stages (folders under `R/`)
