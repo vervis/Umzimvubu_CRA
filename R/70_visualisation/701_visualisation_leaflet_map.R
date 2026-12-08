@@ -64,6 +64,8 @@ ind_dir  <- "data/processed/indicators"
 cmp_dir  <- "data/processed/components"
 rsk_dir  <- "data/processed/risk"
 man_csv  <- "data/processed/hazard/manifests/nex_ensemble_models_used.csv"
+stab_tif <- "outputs/maps/sensitivity_top20_frequency.tif"
+stab_csv <- "outputs/tables/sensitivity_weights.csv"
 out_html <- "outputs/maps/umzimvubu_cra_indicators_leaflet.html"
 opac     <- 0.8
 repo_url <- "https://github.com/vervis/Umzimvubu_CRA"
@@ -225,6 +227,13 @@ for (i in seq_len(nrow(sti))) {
   }
   qd$st[[sti$id[i]]] <- z
 }
+# hotspot stability (601): share of weighting variants with historical
+# median risk in the top 20%
+if (file.exists(stab_tif) && file.exists(stab_csv)) {
+  sv <- read.csv(stab_csv, stringsAsFactors = FALSE)
+  sv <- unique(sv$variant[sv$group != "threshold"])
+  qd$stab <- list(v = f32(values(rast(stab_tif))[, 1]), n = length(sv), vars = I(sv))
+}
 pp <- regmatches(CRA_CRS, gregexpr("\\+(lat_0|lat_1|lat_2|lon_0)=[-0-9.]+", CRA_CRS))[[1]]
 aea <- setNames(as.list(as.numeric(sub(".*=", "", pp))), sub("\\+(.*)=.*", "\\1", pp))
 
@@ -328,6 +337,9 @@ if (!is.null(cmp) && !is.null(nx)) {
                                          slabs = as.list(slab[st]),
                                          periods = I(if (dyn) nper else "baseline"))
   }
+  if (!is.null(qd$stab))
+    citems[[length(citems) + 1]] <- list(key = "stability", label = "Hotspot stability (weights)", stats = I("index"),
+                                         slabs = list(index = "Share of weighting variants"), periods = I("baseline"))
 }
 
 pers <- unique(c(unlist(per), unlist(lapply(citems, `[[`, "periods"))))
@@ -866,7 +878,7 @@ function(el, x, cfg) {
     };
     var setW = function(w) { for (var k in w) W[k] = w[k]; };
     var clear = function() { T = null; HI = lru(24); SS = {}; HZ = lru(3); HQ = lru(3); HSo = lru(3); CP = lru(12); RK = lru(4); TH = lru(8); };
-    return {AE: AE, nv: nv, arr: arr, score: score, stv: stv, sts: sts, interp: interp, run: run, thr: thr,
+    return {AE: AE, f32: f32, nv: nv, arr: arr, score: score, stv: stv, sts: sts, interp: interp, run: run, thr: thr,
             comp: comp, haz: haz, layer: layer, setW: setW, hstat: hstat, W: W, wall: wall, clear: clear, inside: function(k) { return !MK || !!MK[k]; }, peek: function() { return TH.get(wall()); }};
   };
   var SCN = A(cfg.scns), SID = {}, NEX = {};
@@ -1373,6 +1385,16 @@ function(el, x, cfg) {
         '<div class="ax"><span>' + fmt(-chg.max) + '</span><span>0</span><span>+' + fmt(chg.max) + '</span></div>' +
         '<div class="n">Red = change towards higher risk. Native ~25 km climate grid.</div>' + hk +
         '<div class="n">IPCC AR6 method; see About.</div>' + srcLine(i) + catLine(i);
+    } else if (stat && i.key === 'stability') {
+      if (!Q.stab.a) Q.stab.a = EN.f32(Q.stab.v);
+      paint(Q.stab.a, 'Purples', 0, 1);
+      ld.innerHTML = '<div class="t">' + esc(i.label) + '</div><div class="s">Share of ' + Q.stab.n +
+        ' weighting variants in which the cell is in the top 20% of historical median risk</div>' +
+        '<div class="bar" style="background:linear-gradient(to right,' + PAL.Purples.join(',') + ')"></div>' +
+        '<div class="ax"><span>0</span><span>1</span></div>' +
+        '<div class="n">1 = a hotspot under every variant; 0 = never. Variants: block shares 0.3&ndash;0.7 in V and E, each alternative indicator, ' +
+        'blocks rescaled to 0&ndash;1. Fixed layer (base invasives scenario, register weights as reference): it does not change with the Weights panel.</div>' +
+        '<div class="n" title="' + esc(A(Q.stab.vars).join('; ')) + '">Hover for the list of variants.</div>';
     } else if (stat) {
       var dyn = ps.indexOf('baseline') < 0, sn = i.key === 'risk' || i.key === 'vulnerability', wk = EN.wall();
       var head = '<div class="t">' + esc(i.label) + (custom() ? '<span class="cra-badge" title="Weights or indicators differ from the indicator register">Custom weights</span>' : '') + '</div>';
@@ -1544,7 +1566,10 @@ function(el, x, cfg) {
         '<tr><td>GCMs with high risk</td><td class="n">' + (ok(c.hs) ? Math.round(c.hs) + '%' : '&ndash;') + '</td></tr>' +
         '<tr><td>Hazard index</td><td class="n">' + sfmt(c.hq[0]) + ' ' + rg(c.hq) + '</td></tr>' +
         '<tr><td>Vulnerability index</td><td class="n">' + sfmt(c.v) + '</td></tr>' +
-        '<tr><td>Exposure index</td><td class="n">' + sfmt(c.e) + '</td></tr></table>';
+        '<tr><td>Exposure index</td><td class="n">' + sfmt(c.e) + '</td></tr>' +
+        (Q.stab ? '<tr><td title="Share of ' + Q.stab.n + ' weighting variants with this cell in the top 20% of historical risk (register weights, base scenario)">Hotspot stability</td><td class="n">' +
+          (function() { if (!Q.stab.a) Q.stab.a = EN.f32(Q.stab.v); var z = Q.stab.a[cl.k]; return z === z ? Math.round(z * Q.stab.n) + ' of ' + Q.stab.n : '&ndash;'; })() + '</td></tr>' : '') +
+        '</table>';
     }
     var nk = N ? ncellAt(cl.lon, cl.lat) : -1;
     if (N) {

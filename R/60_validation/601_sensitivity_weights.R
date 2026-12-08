@@ -19,7 +19,9 @@
 #   3. Hotspot stability: per cell, share of variants with historical
 #      median risk in the top 20%.
 # Writes outputs/tables/sensitivity_weights.csv,
-# outputs/maps/sensitivity_top20_frequency.tif and .png.
+# outputs/maps/sensitivity_top20_frequency.tif and .png (target
+# sensitivity_weights; the map 701 shows the frequency as "Hotspot
+# stability (weights)").
 # ============================================================================
 
 library(terra)

@@ -480,6 +480,19 @@ list(
   ),
 
   # ==========================================================================
+  # 60 Validation: sensitivity of risk to weights, alternatives and thresholds
+  # ==========================================================================
+  script_target("script_601", "R/60_validation/601_sensitivity_weights.R"),
+  tar_target(
+    sensitivity_weights,
+    run_script(script_601, c("outputs/tables/sensitivity_weights.csv",
+                             "outputs/maps/sensitivity_top20_frequency.tif",
+                             "outputs/maps/sensitivity_top20_frequency.png"),
+               indicator_files, indicator_register_csv, block_weights_csv, components, risk),
+    format = "file"
+  ),
+
+  # ==========================================================================
   # 70 Visualisation
   # ==========================================================================
   script_target("script_701", "R/70_visualisation/701_visualisation_leaflet_map.R"),
@@ -488,7 +501,7 @@ list(
     indicator_map,
     run_script(script_701, "outputs/maps/umzimvubu_cra_indicators_leaflet.html",
                indicator_files, indicator_register_csv, block_weights_csv, framework_xlsx,
-               catchment_shp, district_shp, hazards_nex, components, risk),
+               catchment_shp, district_shp, hazards_nex, components, risk, sensitivity_weights),
     format = "file"
   ),
 
