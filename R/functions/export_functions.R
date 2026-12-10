@@ -52,7 +52,7 @@ export_pages <- function(html, dest = "docs", page = "index") {
 
 
 export_catalogue <- function(xlsx, register, summary, dest = "docs",
-                             drop = c("Notes for Claude", "Claude response"),
+                             drop = c("Notes for Claude", "Claude response", "To-do details"),
                              map_page = "index.html",
                              repo = "https://github.com/vervis/Umzimvubu_CRA") {
   rd <- function(...) as.data.frame(readxl::read_excel(xlsx, ..., .name_repair = "minimal"))
@@ -60,10 +60,10 @@ export_catalogue <- function(xlsx, register, summary, dest = "docs",
   x  <- rd(sheet = "Indicators", skip = 1, col_types = "text")
   g  <- g[seq_len(ncol(x))]
   for (i in seq_along(g)[-1]) if (is.na(g[i])) g[i] <- g[i - 1]
+  if ("To-do details" %in% names(x)) g[names(x) == "To-do flag"] <- g[match("To-do details", names(x))]
   k  <- !names(x) %in% drop & !is.na(names(x)) & nzchar(names(x))
   x  <- x[!is.na(x[["Register ID"]]), k, drop = FALSE]
   g  <- unname(g[k])
-  g[names(x)[seq_along(g)] == "To-do flag"] <- g[match("To-do details", names(x))]
 
   lk  <- rd(sheet = "Lookups", col_names = FALSE, col_types = "text")
   reg <- utils::read.csv(register, stringsAsFactors = FALSE, na.strings = c("", "NA"))
