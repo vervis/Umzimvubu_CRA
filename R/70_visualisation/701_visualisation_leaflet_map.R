@@ -35,7 +35,7 @@
 #      location query runs the same engine on one cell. Panel: layer tree,
 #      Values / Scores / Change from historical, period, emissions (SSP) and
 #      invasives scenario selectors, ensemble statistic and difference from
-#      the base scenario for composites, weights (sliders, reset, CSV
+#      the base invasives scenario for composites, weights (sliders, reset, CSV
 #      export; indicator weights within blocks and block weights within
 #      components, as stages 40-50), hatching toggle, opacity, boundaries, basemaps, legend,
 #      About & data sources, location query with a per-GCM chart.
@@ -350,7 +350,7 @@ if (!is.null(cmp) && !is.null(nx)) {
             vulnerability = "Vulnerability index", exposure = "Exposure index")
   slab <- c(median = "Median of GCMs", p10 = "P10 of GCMs", p90 = "P90 of GCMs",
             high_share = "% of GCMs with high risk", index = "Index",
-            diff = "Difference from base scenario")
+            diff = "Invasives scenario minus base (not climate)")
   cst <- list(risk = c("median", "p10", "p90", "high_share", "diff"),
               hazard = c("median", "p10", "p90"), vulnerability = c("index", "diff"),
               exposure = "index")
@@ -1446,14 +1446,14 @@ function(el, x, cfg) {
         st.ms = performance.now() - t0;
         var sub = stat0 === 'high_share' ? '% of GCMs at or above the high-risk threshold (' + sfmt(o.thr) + ')' :
           stat0 === 'index' ? 'Index: 0 = lowest, 1 = highest' :
-          stat0 === 'diff' ? (i.key === 'risk' ? 'Median risk' : 'Index') + ', ' + cfg.scnlabs[scn0] + ' minus base' :
+          stat0 === 'diff' ? (i.key === 'risk' ? 'Median risk' : 'Index') + ', invasives ' + cfg.scnlabs[scn0] + ' minus base invasives (same SSP and period)' :
           i.slabs[stat0] + ' (0 = lowest, 1 = highest)';
         ld.innerHTML = head + '<div class="s">' + esc(sub) + '<br>' + (dyn ? esc(cfg.plabs[p] || p) + '<br>' : '') +
           (SCN.length > 1 && sn ? 'Invasives: ' + esc(cfg.scnlabs[scn0]) : '') + '</div>' +
           '<div class="bar" style="background:linear-gradient(to right,' + PAL[pal].join(',') + ')"></div><div class="ax"><span>' +
           (o.diff ? fmt(lo) + '</span><span>0</span><span>+' + fmt(hi) : fmt(lo) + '</span><span>' + fmt(hi)) + '</span></div>' +
-          (o.diff ? '<div class="n">Red = higher ' + (i.key === 'risk' ? 'risk' : 'vulnerability') + ' than the base scenario.' +
-            (scn0 === 'base' ? ' Choose an invasives scenario to compare.' : '') + '</div>' : '') +
+          (o.diff ? '<div class="n">Red = higher ' + (i.key === 'risk' ? 'risk' : 'vulnerability') + ' than the base invasives scenario.' +
+            (scn0 === 'base' ? ' Choose an invasives scenario to compare (with base the map is 0 everywhere).' : '') + '</div>' : '') +
           (SCN.length > 1 && sn && (scn0 !== 'base' || o.diff) ? '<div class="sn">' + esc(cfg.scn_note) + '</div>' : '') +
           '<div class="n">Computed in the browser from the indicator scores (' + Math.round(st.ms) + ' ms' +
           (WK ? ', background worker' : '') + ').</div>';
